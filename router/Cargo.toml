@@ -1,0 +1,25 @@
+[package]
+name = "sidenav-router"
+version = "0.1.0"
+edition = "2021"
+description = "Offline car router with destination-side (curbside) support, one mmap file per region"
+license = "MIT"
+
+[lib]
+name = "sidenav_router"
+
+[[bin]]
+name = "sidenav-router"
+path = "src/main.rs"
+
+[dependencies]
+memmap2 = "0.9.12"
+osmpbf = "0.3.8"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
