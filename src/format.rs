@@ -1,0 +1,383 @@
+//! The `.snr` data file: one read-only, little-endian file, read through mmap without parsing.
+//!
+//! Layout: a 64-byte header, a section table (offset u64, byte length u64 per section), then the sections, each
+//! starting on an 8-byte boundary. Every section is a flat array of i32/u32 (or bytes for names).
+//!
+//! Directed edge id = edge * 2 + dir, dir 0 = from -> to, dir 1 = to -> from.
+
+use crate::geo::P;
+use memmap2::Mmap;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::Path;
+
+pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
+pub const VERSION: u32 = 3;
+const HEADER: usize = 64;
+
+pub const S_NODE_LAT: usize = 0; // i32[n] degrees * 1e7
+pub const S_NODE_LON: usize = 1; // i32[n]
+pub const S_FIRST_OUT: usize = 2; // u32[n+1] index into S_OUT
+pub const S_OUT: usize = 3; // u32[] allowed directed edges leaving each node
+pub const S_EDGE_FROM: usize = 4; // u32[m]
+pub const S_EDGE_TO: usize = 5; // u32[m]
+pub const S_EDGE_LEN: usize = 6; // u32[m] length in decimetres
+pub const S_EDGE_INFO: usize = 7; // u32[m] packed, see EdgeInfo
+pub const S_EDGE_NAME: usize = 8; // u32[m] index into names, 0 = none
+pub const S_EDGE_REF: usize = 9; // u32[m] index into names (road number), 0 = none
+pub const S_GEOM_FIRST: usize = 10; // u32[m+1] intermediate points of each edge
+pub const S_GEOM_LAT: usize = 11; // i32[]
+pub const S_GEOM_LON: usize = 12; // i32[]
+pub const S_NAME_OFF: usize = 13; // u32[k+1]
+pub const S_NAME_BYTES: usize = 14; // utf-8
+pub const S_RESTR_FROM: usize = 15; // u32[r] directed edge, sorted
+pub const S_RESTR_TO: usize = 16; // u32[r] directed edge | ONLY_BIT
+pub const S_GRID_FIRST: usize = 17; // u32[cells+1]
+pub const S_GRID_EDGE: usize = 18; // u32[] edges touching each cell
+pub const S_CTRL_DEDGE: usize = 19; // u32[c] directed edges whose head node has a traffic control, sorted
+pub const S_CTRL_KIND: usize = 20; // u32[c] Control as u32
+pub const NSEC: usize = 21;
+
+pub const ONLY_BIT: u32 = 1 << 31;
+
+/// Road classes, in order of importance.
+pub mod class {
+    pub const MOTORWAY: u8 = 0;
+    pub const TRUNK: u8 = 1;
+    pub const PRIMARY: u8 = 2;
+    pub const SECONDARY: u8 = 3;
+    pub const TERTIARY: u8 = 4;
+    pub const UNCLASSIFIED: u8 = 5;
+    pub const RESIDENTIAL: u8 = 6;
+    pub const LIVING_STREET: u8 = 7;
+    pub const SERVICE: u8 = 8;
+}
+
+/// Traffic control met at the end of a directed edge, before entering the junction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    Stop = 1,
+    GiveWay = 2,
+    Signals = 3,
+}
+
+impl Control {
+    pub fn from_u32(v: u32) -> Option<Control> {
+        match v {
+            1 => Some(Control::Stop),
+            2 => Some(Control::GiveWay),
+            3 => Some(Control::Signals),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeInfo {
+    /// km/h, 0 = this direction is not allowed
+    pub speed_fwd: u8,
+    pub speed_bwd: u8,
+    pub class: u8,
+    pub roundabout: bool,
+    pub link: bool,
+    /// not connected to the main network; never snapped to
+    pub island: bool,
+    /// a private-style property entrance (`service=driveway`): only used at the very start or end of a route
+    pub driveway: bool,
+}
+
+impl EdgeInfo {
+    pub fn pack(&self) -> u32 {
+        self.speed_fwd as u32
+            | (self.speed_bwd as u32) << 8
+            | (self.class as u32 & 0xF) << 16
+            | (self.roundabout as u32) << 20
+            | (self.link as u32) << 21
+            | (self.island as u32) << 22
+            | (self.driveway as u32) << 23
+    }
+    pub fn unpack(v: u32) -> EdgeInfo {
+        EdgeInfo {
+            speed_fwd: v as u8,
+            speed_bwd: (v >> 8) as u8,
+            class: ((v >> 16) & 0xF) as u8,
+            roundabout: v >> 20 & 1 == 1,
+            link: v >> 21 & 1 == 1,
+            island: v >> 22 & 1 == 1,
+            driveway: v >> 23 & 1 == 1,
+        }
+    }
+    pub fn speed(&self, dir: u32) -> u8 {
+        if dir == 0 { self.speed_fwd } else { self.speed_bwd }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GridSpec {
+    pub min_lat: i32,
+    pub min_lon: i32,
+    pub cell: i32,
+    pub nx: u32,
+    pub ny: u32,
+}
+
+// ---------------------------------------------------------------- writing
+
+pub struct Sections {
+    pub data: Vec<Vec<u8>>,
+}
+
+impl Sections {
+    pub fn new() -> Sections {
+        Sections { data: vec![Vec::new(); NSEC] }
+    }
+    pub fn set_u32(&mut self, s: usize, v: &[u32]) {
+        self.data[s] = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    }
+    pub fn set_i32(&mut self, s: usize, v: &[i32]) {
+        self.data[s] = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    }
+    pub fn set_bytes(&mut self, s: usize, v: Vec<u8>) {
+        self.data[s] = v;
+    }
+
+    pub fn write(&self, path: &Path, grid: GridSpec) -> io::Result<()> {
+        let table = NSEC * 16;
+        let mut off = align8(HEADER + table);
+        let mut entries = Vec::with_capacity(NSEC);
+        for d in &self.data {
+            entries.push((off as u64, d.len() as u64));
+            off = align8(off + d.len());
+        }
+        let mut f = io::BufWriter::new(File::create(path)?);
+        let mut head = Vec::with_capacity(HEADER);
+        head.extend_from_slice(MAGIC);
+        head.extend_from_slice(&VERSION.to_le_bytes());
+        head.extend_from_slice(&(NSEC as u32).to_le_bytes());
+        head.extend_from_slice(&grid.min_lat.to_le_bytes());
+        head.extend_from_slice(&grid.min_lon.to_le_bytes());
+        head.extend_from_slice(&grid.cell.to_le_bytes());
+        head.extend_from_slice(&grid.nx.to_le_bytes());
+        head.extend_from_slice(&grid.ny.to_le_bytes());
+        head.resize(HEADER, 0);
+        f.write_all(&head)?;
+        for (o, l) in &entries {
+            f.write_all(&o.to_le_bytes())?;
+            f.write_all(&l.to_le_bytes())?;
+        }
+        let mut pos = HEADER + table;
+        for (d, (o, _)) in self.data.iter().zip(&entries) {
+            let pad = *o as usize - pos;
+            f.write_all(&vec![0u8; pad])?;
+            f.write_all(d)?;
+            pos = *o as usize + d.len();
+        }
+        f.flush()
+    }
+}
+
+fn align8(x: usize) -> usize {
+    (x + 7) & !7
+}
+
+// ---------------------------------------------------------------- reading
+
+pub struct Graph {
+    map: Mmap,
+    sec: [(usize, usize); NSEC],
+    pub grid: GridSpec,
+}
+
+#[derive(Debug)]
+pub struct FormatError(pub String);
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+impl std::error::Error for FormatError {}
+
+fn rd_u32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn rd_u64(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+
+impl Graph {
+    pub fn open(path: &Path) -> Result<Graph, Box<dyn std::error::Error>> {
+        assert!(cfg!(target_endian = "little"), "the .snr format is little-endian");
+        let file = File::open(path)?;
+        // Safety: the file is treated as read-only; the format is only ever replaced, never edited in place.
+        let map = unsafe { Mmap::map(&file)? };
+        if map.len() < HEADER + NSEC * 16 || &map[..8] != MAGIC {
+            return Err(Box::new(FormatError(format!("{} is not a SideNav routing file", path.display()))));
+        }
+        let version = rd_u32(&map, 8);
+        if version != VERSION {
+            return Err(Box::new(FormatError(format!("format version {version}, this build reads {VERSION}"))));
+        }
+        let nsec = rd_u32(&map, 12) as usize;
+        if nsec != NSEC {
+            return Err(Box::new(FormatError(format!("{nsec} sections, expected {NSEC}"))));
+        }
+        let grid = GridSpec {
+            min_lat: rd_u32(&map, 16) as i32,
+            min_lon: rd_u32(&map, 20) as i32,
+            cell: rd_u32(&map, 24) as i32,
+            nx: rd_u32(&map, 28),
+            ny: rd_u32(&map, 32),
+        };
+        let mut sec = [(0usize, 0usize); NSEC];
+        for (i, s) in sec.iter_mut().enumerate() {
+            let o = rd_u64(&map, HEADER + i * 16) as usize;
+            let l = rd_u64(&map, HEADER + i * 16 + 8) as usize;
+            if o % 8 != 0 || o + l > map.len() {
+                return Err(Box::new(FormatError(format!("section {i} out of bounds"))));
+            }
+            *s = (o, l);
+        }
+        Ok(Graph { map, sec, grid })
+    }
+
+    fn u32s(&self, s: usize) -> &[u32] {
+        let (o, l) = self.sec[s];
+        // Safety: offset is 8-aligned inside a page-aligned mapping, length checked at open.
+        unsafe { std::slice::from_raw_parts(self.map.as_ptr().add(o) as *const u32, l / 4) }
+    }
+    fn i32s(&self, s: usize) -> &[i32] {
+        let (o, l) = self.sec[s];
+        unsafe { std::slice::from_raw_parts(self.map.as_ptr().add(o) as *const i32, l / 4) }
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.u32s(S_NODE_LAT).len()
+    }
+    pub fn edge_count(&self) -> usize {
+        self.u32s(S_EDGE_FROM).len()
+    }
+    pub fn node(&self, n: u32) -> P {
+        P::from_e7(self.i32s(S_NODE_LAT)[n as usize], self.i32s(S_NODE_LON)[n as usize])
+    }
+    /// Allowed directed edges leaving node `n`.
+    pub fn out(&self, n: u32) -> &[u32] {
+        let f = self.u32s(S_FIRST_OUT);
+        &self.u32s(S_OUT)[f[n as usize] as usize..f[n as usize + 1] as usize]
+    }
+    pub fn edge_from(&self, e: u32) -> u32 {
+        self.u32s(S_EDGE_FROM)[e as usize]
+    }
+    pub fn edge_to(&self, e: u32) -> u32 {
+        self.u32s(S_EDGE_TO)[e as usize]
+    }
+    pub fn edge_len_m(&self, e: u32) -> f64 {
+        self.u32s(S_EDGE_LEN)[e as usize] as f64 / 10.0
+    }
+    pub fn info(&self, e: u32) -> EdgeInfo {
+        EdgeInfo::unpack(self.u32s(S_EDGE_INFO)[e as usize])
+    }
+    pub fn edge_name(&self, e: u32) -> &str {
+        self.name(self.u32s(S_EDGE_NAME)[e as usize])
+    }
+    pub fn edge_ref(&self, e: u32) -> &str {
+        self.name(self.u32s(S_EDGE_REF)[e as usize])
+    }
+    pub fn name(&self, i: u32) -> &str {
+        let off = self.u32s(S_NAME_OFF);
+        let (o, l) = self.sec[S_NAME_BYTES];
+        let bytes = &self.map[o..o + l];
+        std::str::from_utf8(&bytes[off[i as usize] as usize..off[i as usize + 1] as usize]).unwrap_or("")
+    }
+
+    /// Full polyline of edge `e` from its `from` node to its `to` node.
+    pub fn edge_points(&self, e: u32) -> Vec<P> {
+        let f = self.u32s(S_GEOM_FIRST);
+        let (a, b) = (f[e as usize] as usize, f[e as usize + 1] as usize);
+        let (la, lo) = (self.i32s(S_GEOM_LAT), self.i32s(S_GEOM_LON));
+        let mut v = Vec::with_capacity(b - a + 2);
+        v.push(self.node(self.edge_from(e)));
+        for i in a..b {
+            v.push(P::from_e7(la[i], lo[i]));
+        }
+        v.push(self.node(self.edge_to(e)));
+        v
+    }
+
+    // ---- directed edges
+
+    pub fn d_tail(&self, d: u32) -> u32 {
+        if d & 1 == 0 { self.edge_from(d >> 1) } else { self.edge_to(d >> 1) }
+    }
+    pub fn d_head(&self, d: u32) -> u32 {
+        if d & 1 == 0 { self.edge_to(d >> 1) } else { self.edge_from(d >> 1) }
+    }
+    pub fn d_speed_kmh(&self, d: u32) -> u8 {
+        self.info(d >> 1).speed(d & 1)
+    }
+    /// Seconds to drive the whole directed edge.
+    pub fn d_time(&self, d: u32) -> f64 {
+        let s = self.d_speed_kmh(d).max(1) as f64 / 3.6;
+        self.edge_len_m(d >> 1) / s
+    }
+    /// Polyline in driving order.
+    pub fn d_points(&self, d: u32) -> Vec<P> {
+        let mut v = self.edge_points(d >> 1);
+        if d & 1 == 1 {
+            v.reverse();
+        }
+        v
+    }
+    /// Bearing when entering the directed edge.
+    pub fn d_start_bearing(&self, d: u32) -> f64 {
+        let p = self.d_points(d);
+        crate::geo::bearing(p[0], p[1])
+    }
+    /// Bearing when leaving the directed edge.
+    pub fn d_end_bearing(&self, d: u32) -> f64 {
+        let p = self.d_points(d);
+        crate::geo::bearing(p[p.len() - 2], p[p.len() - 1])
+    }
+
+    /// Whether the turn restrictions allow driving from directed edge `a` into `b`.
+    pub fn turn_allowed(&self, a: u32, b: u32) -> bool {
+        let from = self.u32s(S_RESTR_FROM);
+        let lo = from.partition_point(|&x| x < a);
+        let hi = from.partition_point(|&x| x <= a);
+        if lo == hi {
+            return true;
+        }
+        let to = &self.u32s(S_RESTR_TO)[lo..hi];
+        if to.iter().any(|&t| t & ONLY_BIT != 0) {
+            to.iter().any(|&t| t & ONLY_BIT != 0 && t & !ONLY_BIT == b)
+        } else {
+            !to.contains(&b)
+        }
+    }
+
+    /// The traffic control (stop sign, give way, traffic lights) at the end of directed edge `d`, from OSM.
+    pub fn control(&self, d: u32) -> Option<Control> {
+        let ds = self.u32s(S_CTRL_DEDGE);
+        let i = ds.binary_search(&d).ok()?;
+        Control::from_u32(self.u32s(S_CTRL_KIND)[i])
+    }
+
+    pub fn control_count(&self) -> usize {
+        self.u32s(S_CTRL_DEDGE).len()
+    }
+
+    pub fn restriction_count(&self) -> usize {
+        self.u32s(S_RESTR_FROM).len()
+    }
+
+    /// Edges that have a segment in grid cell (cx, cy).
+    pub fn cell_edges(&self, cx: u32, cy: u32) -> &[u32] {
+        if cx >= self.grid.nx || cy >= self.grid.ny {
+            return &[];
+        }
+        let c = (cy * self.grid.nx + cx) as usize;
+        let f = self.u32s(S_GRID_FIRST);
+        &self.u32s(S_GRID_EDGE)[f[c] as usize..f[c + 1] as usize]
+    }
+}
