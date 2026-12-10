@@ -1,0 +1,24 @@
+[package]
+name = "sidenav-search"
+version = "0.1.0"
+edition = "2021"
+description = "Offline address search for SideNav, a thin layer over tachyon"
+license = "MIT"
+
+[lib]
+name = "sidenav_search"
+
+[[bin]]
+name = "sidenav-search"
+path = "src/main.rs"
+
+[dependencies]
+# tachyon is not on crates.io; pin the commit so index files and behaviour stay reproducible
+tachyon = { git = "https://github.com/marselnenaj/tachyon", rev = "aa3ba1eb412c8d7c218103801b9a7579187578d4" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
