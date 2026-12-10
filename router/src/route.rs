@@ -174,7 +174,8 @@ pub fn snap(g: &Graph, p: P, radius_m: f64) -> Vec<Snap> {
         }
     }
     let mut v: Vec<Snap> = best.into_values().collect();
-    v.sort_by(|a, b| a.dist.total_cmp(&b.dist));
+    // ties (a point on a junction is equally near all its edges) by edge id: HashMap order differs per process
+    v.sort_by(|a, b| a.dist.total_cmp(&b.dist).then(a.edge.cmp(&b.edge)));
     v
 }
 
