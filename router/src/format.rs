@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 const HEADER: usize = 64;
 
 pub const S_NODE_LAT: usize = 0; // i32[n] degrees * 1e7
@@ -36,7 +36,11 @@ pub const S_GRID_FIRST: usize = 17; // u32[cells+1]
 pub const S_GRID_EDGE: usize = 18; // u32[] edges touching each cell
 pub const S_CTRL_DEDGE: usize = 19; // u32[c] directed edges whose head node has a traffic control, sorted
 pub const S_CTRL_KIND: usize = 20; // u32[c] Control as u32
-pub const NSEC: usize = 21;
+pub const S_EDGE_LIMIT: usize = 21; // u32[m] posted speed limit km/h: fwd | bwd << 8; 0 = unknown, 255 = none
+pub const NSEC: usize = 22;
+
+/// `S_EDGE_LIMIT` value for "no speed limit" (`maxspeed=none`, German motorways without a sign).
+pub const LIMIT_NONE: u8 = 255;
 
 pub const ONLY_BIT: u32 = 1 << 31;
 
@@ -85,6 +89,8 @@ pub struct EdgeInfo {
     pub island: bool,
     /// a private-style property entrance (`service=driveway`): only used at the very start or end of a route
     pub driveway: bool,
+    /// in a tunnel (`tunnel=yes|building_passage|avalanche_protector`): no GPS, the app estimates the position
+    pub tunnel: bool,
 }
 
 impl EdgeInfo {
@@ -96,6 +102,7 @@ impl EdgeInfo {
             | (self.link as u32) << 21
             | (self.island as u32) << 22
             | (self.driveway as u32) << 23
+            | (self.tunnel as u32) << 24
     }
     pub fn unpack(v: u32) -> EdgeInfo {
         EdgeInfo {
@@ -106,6 +113,7 @@ impl EdgeInfo {
             link: v >> 21 & 1 == 1,
             island: v >> 22 & 1 == 1,
             driveway: v >> 23 & 1 == 1,
+            tunnel: v >> 24 & 1 == 1,
         }
     }
     pub fn speed(&self, dir: u32) -> u8 {
@@ -354,6 +362,13 @@ impl Graph {
         } else {
             !to.contains(&b)
         }
+    }
+
+    /// The posted speed limit for driving along directed edge `d` in km/h: None = not mapped,
+    /// Some(LIMIT_NONE) = no limit. (The router's travel speed is derived from it; this is what the sign says.)
+    pub fn maxspeed(&self, d: u32) -> Option<u8> {
+        let v = self.u32s(S_EDGE_LIMIT)[(d >> 1) as usize] >> (8 * (d & 1)) & 0xFF;
+        if v == 0 { None } else { Some(v as u8) }
     }
 
     /// The traffic control (stop sign, give way, traffic lights) at the end of directed edge `d`, from OSM.

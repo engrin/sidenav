@@ -21,6 +21,10 @@ struct WayAttr {
     driveway: bool,
     speed_fwd: u8,
     speed_bwd: u8,
+    tunnel: bool,
+    /// posted limits (km/h, 0 = unknown, LIMIT_NONE = none)
+    limit_fwd: u8,
+    limit_bwd: u8,
 }
 
 struct WayRec {
@@ -112,6 +116,15 @@ fn parse_maxspeed(v: &str) -> Option<f64> {
     Some(if mph { n * 1.609 } else { n })
 }
 
+/// The limit as the sign shows it: km/h, LIMIT_NONE for no limit, None when unknown or variable.
+fn posted_limit(v: &str) -> Option<u8> {
+    match v.trim() {
+        "none" | "DE:motorway" => Some(LIMIT_NONE),
+        "signals" | "variable" => None,
+        v => parse_maxspeed(v).map(|l| l.round().clamp(1.0, 250.0) as u8),
+    }
+}
+
 /// Expected driving speed for a posted limit: traffic, junctions and curves keep you below it.
 fn drive_speed(limit: f64, class: u8) -> f64 {
     if class == class::MOTORWAY && limit >= 130.0 {
@@ -174,6 +187,8 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
     let sf = limit("maxspeed:forward").map(|l| drive_speed(l, cls)).unwrap_or(base);
     let sb = limit("maxspeed:backward").map(|l| drive_speed(l, cls)).unwrap_or(base);
     let to_u8 = |s: f64| s.round().clamp(1.0, 250.0) as u8;
+    let posted = |k: &str| t.get(k).and_then(|v| posted_limit(v));
+    let pbase = posted("maxspeed");
     Some(WayAttr {
         class: cls,
         link,
@@ -181,6 +196,9 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
         driveway: cls == class::SERVICE && t.get("service") == Some(&"driveway"),
         speed_fwd: if fwd { to_u8(sf) } else { 0 },
         speed_bwd: if bwd { to_u8(sb) } else { 0 },
+        tunnel: matches!(t.get("tunnel").copied(), Some("yes" | "building_passage" | "avalanche_protector")),
+        limit_fwd: posted("maxspeed:forward").or(pbase).unwrap_or(0),
+        limit_bwd: posted("maxspeed:backward").or(pbase).unwrap_or(0),
     })
 }
 
@@ -348,6 +366,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     let mut e_to = Vec::new();
     let mut e_len = Vec::new();
     let mut e_info = Vec::new();
+    let mut e_limit: Vec<u32> = Vec::new();
     let mut e_name = Vec::new();
     let mut e_ref = Vec::new();
     let mut e_way = Vec::new();
@@ -395,7 +414,9 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                             link: w.attr.link,
                             island: false,
                             driveway: w.attr.driveway,
+                            tunnel: w.attr.tunnel,
                         });
+                        e_limit.push(w.attr.limit_fwd as u32 | (w.attr.limit_bwd as u32) << 8);
                         e_name.push(w.name);
                         e_ref.push(w.refn);
                         e_way.push(w.id);
@@ -634,6 +655,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     s.set_u32(S_EDGE_LEN, &e_len);
     s.set_u32(S_EDGE_INFO, &e_info.iter().map(|i| i.pack()).collect::<Vec<_>>());
     s.set_u32(S_EDGE_NAME, &e_name);
+    s.set_u32(S_EDGE_LIMIT, &e_limit);
     s.set_u32(S_EDGE_REF, &e_ref);
     s.set_u32(S_GEOM_FIRST, &geom_first);
     s.set_i32(S_GEOM_LAT, &geom_lat);
@@ -671,6 +693,10 @@ mod tests {
         assert_eq!(parse_maxspeed("DE:zone30"), Some(30.0));
         assert_eq!(parse_maxspeed("DE:zone:30"), Some(30.0));
         assert!(parse_maxspeed("variable").is_none());
+        assert_eq!(posted_limit("DE:urban"), Some(50));
+        assert_eq!(posted_limit("none"), Some(LIMIT_NONE));
+        assert_eq!(posted_limit("signals"), None);
+        assert_eq!(posted_limit("80"), Some(80));
     }
 
     #[test]
