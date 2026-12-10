@@ -1,0 +1,691 @@
+//! Builds a `.snr` routing file from an OpenStreetMap `.osm.pbf` extract (car profile, Germany defaults).
+
+use crate::format::{class, Control, EdgeInfo, GridSpec, Sections, ONLY_BIT};
+use crate::format::*;
+use crate::geo::{dist, P};
+use osmpbf::{Element, ElementReader, RelMemberType};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Instant;
+
+/// Grid cell size for the snapping index, in degrees * 1e7 (0.005 deg, about 550 m north-south).
+const CELL: i32 = 50_000;
+/// Connected parts of the network with fewer nodes than this are never snapped to.
+const MIN_COMPONENT: usize = 500;
+
+#[derive(Clone, Copy)]
+struct WayAttr {
+    class: u8,
+    link: bool,
+    roundabout: bool,
+    driveway: bool,
+    speed_fwd: u8,
+    speed_bwd: u8,
+}
+
+struct WayRec {
+    id: i64,
+    attr: WayAttr,
+    name: u32,
+    refn: u32,
+    first: usize,
+    last: usize,
+}
+
+struct Restriction {
+    from_way: i64,
+    via: i64,
+    to_way: i64,
+    only: bool,
+}
+
+/// Which way along the OSM way a sign applies to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CtrlDir {
+    Forward,
+    Backward,
+    Both,
+    /// not tagged: a stop or give-way sign then applies towards the nearer junction
+    Unknown,
+}
+
+/// A stop sign, give-way sign or traffic lights on a node (`highway=stop|give_way|traffic_signals`).
+fn node_control<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<(Control, CtrlDir)> {
+    let mut kind = None;
+    let mut dir = CtrlDir::Unknown;
+    for (k, v) in tags {
+        match (k, v) {
+            ("highway", "stop") => kind = Some(Control::Stop),
+            ("highway", "give_way") => kind = Some(Control::GiveWay),
+            ("highway", "traffic_signals") => kind = Some(Control::Signals),
+            ("direction" | "traffic_signals:direction", d) => {
+                dir = match d {
+                    "forward" => CtrlDir::Forward,
+                    "backward" => CtrlDir::Backward,
+                    "both" => CtrlDir::Both,
+                    _ => CtrlDir::Unknown,
+                }
+            }
+            _ => {}
+        }
+    }
+    kind.map(|k| (k, dir))
+}
+
+/// When two controls end up on one directed edge, keep the one that costs the most time.
+fn control_rank(c: Control) -> u8 {
+    match c {
+        Control::Signals => 0,
+        Control::Stop => 1,
+        Control::GiveWay => 2,
+    }
+}
+
+pub struct BuildStats {
+    pub ways: usize,
+    pub nodes: usize,
+    pub edges: usize,
+    pub island_edges: usize,
+    pub restrictions: usize,
+    pub restrictions_used: usize,
+    pub controls: usize,
+}
+
+fn parse_maxspeed(v: &str) -> Option<f64> {
+    let v = v.trim();
+    match v {
+        "DE:urban" | "AT:urban" | "CH:urban" => return Some(50.0),
+        "DE:rural" | "AT:rural" | "CH:rural" => return Some(100.0),
+        "DE:motorway" | "none" | "signals" => return Some(130.0),
+        "DE:living_street" | "walk" => return Some(7.0),
+        "DE:bicycle_road" => return Some(30.0),
+        _ => {}
+    }
+    if v.starts_with("DE:zone") {
+        return v.trim_start_matches("DE:zone").trim_start_matches(':').parse().ok();
+    }
+    let (num, mph) = match v.strip_suffix("mph") {
+        Some(n) => (n.trim(), true),
+        None => (v, false),
+    };
+    let n: f64 = num.parse().ok()?;
+    Some(if mph { n * 1.609 } else { n })
+}
+
+/// Expected driving speed for a posted limit: traffic, junctions and curves keep you below it.
+fn drive_speed(limit: f64, class: u8) -> f64 {
+    if class == class::MOTORWAY && limit >= 130.0 {
+        return 120.0;
+    }
+    (limit * 0.85).max(5.0)
+}
+
+fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
+    let hw = *t.get("highway")?;
+    let (cls, link, default) = match hw {
+        "motorway" => (class::MOTORWAY, false, 120.0),
+        "motorway_link" => (class::MOTORWAY, true, 60.0),
+        "trunk" => (class::TRUNK, false, 90.0),
+        "trunk_link" => (class::TRUNK, true, 50.0),
+        "primary" => (class::PRIMARY, false, 65.0),
+        "primary_link" => (class::PRIMARY, true, 45.0),
+        "secondary" => (class::SECONDARY, false, 60.0),
+        "secondary_link" => (class::SECONDARY, true, 40.0),
+        "tertiary" => (class::TERTIARY, false, 50.0),
+        "tertiary_link" => (class::TERTIARY, true, 35.0),
+        "unclassified" | "road" => (class::UNCLASSIFIED, false, 45.0),
+        "residential" => (class::RESIDENTIAL, false, 30.0),
+        "living_street" => (class::LIVING_STREET, false, 7.0),
+        "service" => (class::SERVICE, false, 15.0),
+        _ => return None,
+    };
+    if t.get("area") == Some(&"yes") {
+        return None;
+    }
+    if matches!(t.get("service").copied(), Some("emergency_access")) {
+        return None;
+    }
+    // the most specific access tag wins
+    for key in ["motorcar", "motor_vehicle", "vehicle", "access"] {
+        if let Some(v) = t.get(key) {
+            match *v {
+                "no" | "private" | "agricultural" | "forestry" | "delivery" | "emergency" | "bus" | "psv" => {
+                    return None
+                }
+                _ => break,
+            }
+        }
+    }
+    let roundabout = matches!(t.get("junction").copied(), Some("roundabout" | "circular"));
+    let (mut fwd, mut bwd) = (true, true);
+    match t.get("oneway").copied() {
+        Some("yes" | "true" | "1") => bwd = false,
+        Some("-1" | "reverse") => fwd = false,
+        Some("reversible" | "alternating") => return None,
+        Some("no") => {}
+        _ => {
+            if roundabout || (cls == class::MOTORWAY) {
+                bwd = false;
+            }
+        }
+    }
+    let limit = |k: &str| t.get(k).and_then(|v| parse_maxspeed(v));
+    let base = limit("maxspeed").map(|l| drive_speed(l, cls)).unwrap_or(default);
+    let sf = limit("maxspeed:forward").map(|l| drive_speed(l, cls)).unwrap_or(base);
+    let sb = limit("maxspeed:backward").map(|l| drive_speed(l, cls)).unwrap_or(base);
+    let to_u8 = |s: f64| s.round().clamp(1.0, 250.0) as u8;
+    Some(WayAttr {
+        class: cls,
+        link,
+        roundabout,
+        driveway: cls == class::SERVICE && t.get("service") == Some(&"driveway"),
+        speed_fwd: if fwd { to_u8(sf) } else { 0 },
+        speed_bwd: if bwd { to_u8(sb) } else { 0 },
+    })
+}
+
+fn restriction(r: &osmpbf::Relation) -> Option<Restriction> {
+    let tags: HashMap<&str, &str> = r.tags().collect();
+    if tags.get("type") != Some(&"restriction") {
+        return None;
+    }
+    let value = tags.get("restriction:motorcar").or(tags.get("restriction"))?;
+    if let Some(except) = tags.get("except") {
+        if except.split(';').any(|x| matches!(x.trim(), "motorcar" | "motor_vehicle")) {
+            return None;
+        }
+    }
+    let only = if value.starts_with("only_") {
+        true
+    } else if value.starts_with("no_") {
+        false
+    } else {
+        return None;
+    };
+    let (mut from, mut via, mut to) = (None, None, None);
+    for m in r.members() {
+        match (m.role().unwrap_or(""), &m.member_type) {
+            ("from", RelMemberType::Way) if from.is_none() => from = Some(m.member_id),
+            ("via", RelMemberType::Node) if via.is_none() => via = Some(m.member_id),
+            ("to", RelMemberType::Way) if to.is_none() => to = Some(m.member_id),
+            ("from" | "via" | "to", _) => return None, // via-way and multi-member restrictions: not yet supported
+            _ => {}
+        }
+    }
+    Some(Restriction { from_way: from?, via: via?, to_way: to?, only })
+}
+
+struct Names {
+    list: Vec<String>,
+    index: HashMap<String, u32>,
+}
+
+impl Names {
+    fn new() -> Names {
+        Names { list: vec![String::new()], index: HashMap::from([(String::new(), 0)]) }
+    }
+    fn get(&mut self, s: &str) -> u32 {
+        if let Some(&i) = self.index.get(s) {
+            return i;
+        }
+        let i = self.list.len() as u32;
+        self.list.push(s.to_string());
+        self.index.insert(s.to_string(), i);
+        i
+    }
+}
+
+struct UnionFind(Vec<u32>);
+impl UnionFind {
+    fn find(&mut self, mut x: u32) -> u32 {
+        while self.0[x as usize] != x {
+            let p = self.0[self.0[x as usize] as usize];
+            self.0[x as usize] = p;
+            x = p;
+        }
+        x
+    }
+    fn union(&mut self, a: u32, b: u32) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.0[a as usize] = b;
+        }
+    }
+}
+
+pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildStats, Box<dyn std::error::Error>> {
+    let t0 = Instant::now();
+
+    // ---- pass 1: ways and turn restrictions
+    let mut ways: Vec<WayRec> = Vec::new();
+    let mut refs: Vec<i64> = Vec::new();
+    let mut restrictions: Vec<Restriction> = Vec::new();
+    let mut names = Names::new();
+    ElementReader::from_path(pbf)?.for_each(|el| match el {
+        Element::Way(w) => {
+            let tags: HashMap<&str, &str> = w.tags().collect();
+            if let Some(attr) = way_attr(&tags) {
+                let first = refs.len();
+                refs.extend(w.refs());
+                if refs.len() - first < 2 {
+                    refs.truncate(first);
+                    return;
+                }
+                let name = names.get(tags.get("name").copied().unwrap_or(""));
+                let refn = names.get(tags.get("ref").copied().unwrap_or(""));
+                ways.push(WayRec { id: w.id(), attr, name, refn, first, last: refs.len() });
+            }
+        }
+        Element::Relation(r) => {
+            if let Some(x) = restriction(&r) {
+                restrictions.push(x);
+            }
+        }
+        _ => {}
+    })?;
+    log(&format!("pass 1: {} car ways, {} way nodes, {} turn restrictions ({:.1?})", ways.len(), refs.len(), restrictions.len(), t0.elapsed()));
+
+    // ---- which way nodes become graph nodes: shared by ways, way ends, restriction via nodes
+    let mut ids = refs.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut uses = vec![0u8; ids.len()];
+    let pos = |ids: &[i64], id: i64| ids.binary_search(&id).ok();
+    for &r in &refs {
+        let i = pos(&ids, r).unwrap();
+        uses[i] = uses[i].saturating_add(1);
+    }
+    let mut is_graph: Vec<bool> = uses.iter().map(|&u| u >= 2).collect();
+    for w in &ways {
+        is_graph[pos(&ids, refs[w.first]).unwrap()] = true;
+        is_graph[pos(&ids, refs[w.last - 1]).unwrap()] = true;
+    }
+    for r in &restrictions {
+        if let Some(i) = pos(&ids, r.via) {
+            is_graph[i] = true;
+        }
+    }
+    drop(uses);
+
+    // ---- pass 2: coordinates
+    let mut coord: Vec<(i32, i32)> = vec![(i32::MIN, i32::MIN); ids.len()];
+    let mut node_ctrl: HashMap<usize, (Control, CtrlDir)> = HashMap::new();
+    ElementReader::from_path(pbf)?.for_each(|el| match el {
+        Element::Node(n) => {
+            if let Ok(i) = ids.binary_search(&n.id()) {
+                coord[i] = (n.decimicro_lat(), n.decimicro_lon());
+                if let Some(c) = node_control(n.tags()) {
+                    node_ctrl.insert(i, c);
+                }
+            }
+        }
+        Element::DenseNode(n) => {
+            if let Ok(i) = ids.binary_search(&n.id()) {
+                coord[i] = (n.decimicro_lat(), n.decimicro_lon());
+                if let Some(c) = node_control(n.tags()) {
+                    node_ctrl.insert(i, c);
+                }
+            }
+        }
+        _ => {}
+    })?;
+    log(&format!("pass 2: coordinates of {} nodes, {} traffic controls ({:.1?})", ids.len(), node_ctrl.len(), t0.elapsed()));
+
+    // ---- graph nodes
+    let mut gid = vec![u32::MAX; ids.len()];
+    let (mut node_lat, mut node_lon) = (Vec::new(), Vec::new());
+    for i in 0..ids.len() {
+        if is_graph[i] && coord[i].0 != i32::MIN {
+            gid[i] = node_lat.len() as u32;
+            node_lat.push(coord[i].0);
+            node_lon.push(coord[i].1);
+        }
+    }
+    let n = node_lat.len();
+
+    // ---- edges: split ways at graph nodes
+    let mut e_from = Vec::new();
+    let mut e_to = Vec::new();
+    let mut e_len = Vec::new();
+    let mut e_info = Vec::new();
+    let mut e_name = Vec::new();
+    let mut e_ref = Vec::new();
+    let mut e_way = Vec::new();
+    let mut geom_first = vec![0u32];
+    let (mut geom_lat, mut geom_lon) = (Vec::new(), Vec::new());
+    let mut pending: Vec<(i32, i32)> = Vec::new();
+    // controls on the edge being built: (metres from its start, kind, direction)
+    let mut pending_ctrl: Vec<(f64, Control, CtrlDir)> = Vec::new();
+    // (directed edge, control) for signs between junctions; (graph node, control) for signs on a junction node
+    let mut ctrl: Vec<(u32, Control)> = Vec::new();
+    let mut junction_ctrl: HashMap<u32, Control> = HashMap::new();
+    for w in &ways {
+        let mut start: Option<u32> = None;
+        let mut len = 0.0;
+        let mut prev: Option<P> = None;
+        pending.clear();
+        pending_ctrl.clear();
+        for &r in &refs[w.first..w.last] {
+            let i = pos(&ids, r).unwrap();
+            let (la, lo) = coord[i];
+            if la == i32::MIN {
+                // node outside the extract: drop the edge in progress
+                start = None;
+                prev = None;
+                pending.clear();
+                pending_ctrl.clear();
+                continue;
+            }
+            let p = P::from_e7(la, lo);
+            if let Some(q) = prev {
+                len += dist(q, p);
+            }
+            prev = Some(p);
+            if gid[i] != u32::MAX {
+                if let Some(s) = start {
+                    if s != gid[i] || len > 0.0 {
+                        e_from.push(s);
+                        e_to.push(gid[i]);
+                        e_len.push((len * 10.0).round().max(1.0) as u32);
+                        e_info.push(EdgeInfo {
+                            speed_fwd: w.attr.speed_fwd,
+                            speed_bwd: w.attr.speed_bwd,
+                            class: w.attr.class,
+                            roundabout: w.attr.roundabout,
+                            link: w.attr.link,
+                            island: false,
+                            driveway: w.attr.driveway,
+                        });
+                        e_name.push(w.name);
+                        e_ref.push(w.refn);
+                        e_way.push(w.id);
+                        for &(a, b) in &pending {
+                            geom_lat.push(a);
+                            geom_lon.push(b);
+                        }
+                        geom_first.push(geom_lat.len() as u32);
+                        let e = (e_from.len() - 1) as u32;
+                        for &(at, kind, dir) in &pending_ctrl {
+                            let dirs: &[u32] = match dir {
+                                CtrlDir::Forward => &[0],
+                                CtrlDir::Backward => &[1],
+                                CtrlDir::Both => &[0, 1],
+                                // lights between junctions (a pedestrian crossing) stop both directions
+                                CtrlDir::Unknown if kind == Control::Signals => &[0, 1],
+                                // a sign is put up just before the junction it belongs to
+                                CtrlDir::Unknown => if at * 2.0 < len { &[1] } else { &[0] },
+                            };
+                            ctrl.extend(dirs.iter().map(|&d| (e * 2 + d, kind)));
+                        }
+                    }
+                }
+                if let Some(&(kind, _)) = node_ctrl.get(&i) {
+                    junction_ctrl.insert(gid[i], kind);
+                }
+                start = Some(gid[i]);
+                len = 0.0;
+                pending.clear();
+                pending_ctrl.clear();
+            } else if start.is_some() {
+                pending.push((la, lo));
+                if let Some(&(kind, dir)) = node_ctrl.get(&i) {
+                    pending_ctrl.push((len, kind, dir));
+                }
+            }
+        }
+    }
+    let m = e_from.len();
+    drop(coord);
+    drop(node_ctrl);
+    log(&format!("graph: {} nodes, {} edges", n, m));
+
+    // ---- islands: edges outside the largest connected component are never snapped to
+    let mut uf = UnionFind((0..n as u32).collect());
+    for e in 0..m {
+        uf.union(e_from[e], e_to[e]);
+    }
+    let mut size: HashMap<u32, usize> = HashMap::new();
+    for v in 0..n as u32 {
+        *size.entry(uf.find(v)).or_default() += 1;
+    }
+    // Small components (a car park, a private estate cut off by access tags) are islands. Large ones stay: an
+    // extract can split a region into big separate parts (Bremen and Bremerhaven).
+    let mut island_edges = 0;
+    for e in 0..m {
+        if size[&uf.find(e_from[e])] < MIN_COMPONENT {
+            e_info[e].island = true;
+            island_edges += 1;
+        }
+    }
+
+    // ---- adjacency (CSR over allowed directed edges)
+    let mut deg = vec![0u32; n + 1];
+    for e in 0..m {
+        if e_info[e].speed_fwd > 0 {
+            deg[e_from[e] as usize] += 1;
+        }
+        if e_info[e].speed_bwd > 0 {
+            deg[e_to[e] as usize] += 1;
+        }
+    }
+    let mut first_out = vec![0u32; n + 1];
+    for v in 0..n {
+        first_out[v + 1] = first_out[v] + deg[v];
+    }
+    let mut fill = first_out.clone();
+    let mut out_d = vec![0u32; first_out[n] as usize];
+    for e in 0..m {
+        if e_info[e].speed_fwd > 0 {
+            let v = e_from[e] as usize;
+            out_d[fill[v] as usize] = (e as u32) * 2;
+            fill[v] += 1;
+        }
+        if e_info[e].speed_bwd > 0 {
+            let v = e_to[e] as usize;
+            out_d[fill[v] as usize] = (e as u32) * 2 + 1;
+            fill[v] += 1;
+        }
+    }
+
+    // ---- signs on a junction node: they apply to the roads entering it that do not have priority. Lights, and
+    // signs on a junction of equal roads, apply to every road entering it.
+    if !junction_ctrl.is_empty() {
+        let mut incoming: HashMap<u32, Vec<(u32, u8)>> = HashMap::new();
+        let mut top: HashMap<u32, u8> = HashMap::new();
+        for e in 0..m {
+            let i = e_info[e];
+            for (node, d, allowed) in [(e_to[e], e as u32 * 2, i.speed_fwd > 0), (e_from[e], e as u32 * 2 + 1, i.speed_bwd > 0)] {
+                if junction_ctrl.contains_key(&node) {
+                    let t = top.entry(node).or_insert(u8::MAX);
+                    *t = (*t).min(i.class);
+                    if allowed {
+                        incoming.entry(node).or_default().push((d, i.class));
+                    }
+                }
+            }
+        }
+        for (node, kind) in &junction_ctrl {
+            let Some(inc) = incoming.get(node) else { continue };
+            let t = top[node];
+            let minor = inc.iter().any(|&(_, c)| c > t);
+            for &(d, c) in inc {
+                if *kind == Control::Signals || !minor || c > t {
+                    ctrl.push((d, *kind));
+                }
+            }
+        }
+    }
+    ctrl.sort_unstable_by_key(|&(d, k)| (d, control_rank(k)));
+    ctrl.dedup_by_key(|x| x.0);
+
+    // ---- turn restrictions on directed edges
+    let mut way_edges: HashMap<i64, Vec<u32>> = HashMap::new();
+    for r in &restrictions {
+        way_edges.entry(r.from_way).or_default();
+        way_edges.entry(r.to_way).or_default();
+    }
+    for e in 0..m {
+        if let Some(v) = way_edges.get_mut(&e_way[e]) {
+            v.push(e as u32);
+        }
+    }
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    let mut used = 0;
+    for r in &restrictions {
+        let Some(g) = pos(&ids, r.via).map(|i| gid[i]).filter(|&g| g != u32::MAX) else { continue };
+        let mut froms = Vec::new();
+        for &e in &way_edges[&r.from_way] {
+            let i = e_info[e as usize];
+            if e_to[e as usize] == g && i.speed_fwd > 0 {
+                froms.push(e * 2);
+            }
+            if e_from[e as usize] == g && i.speed_bwd > 0 {
+                froms.push(e * 2 + 1);
+            }
+        }
+        let mut tos = Vec::new();
+        for &e in &way_edges[&r.to_way] {
+            let i = e_info[e as usize];
+            if e_from[e as usize] == g && i.speed_fwd > 0 {
+                tos.push(e * 2);
+            }
+            if e_to[e as usize] == g && i.speed_bwd > 0 {
+                tos.push(e * 2 + 1);
+            }
+        }
+        if froms.is_empty() || tos.is_empty() {
+            continue;
+        }
+        used += 1;
+        for &f in &froms {
+            for &t in &tos {
+                pairs.push((f, if r.only { t | ONLY_BIT } else { t }));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+
+    // ---- snapping grid over all non-island edges
+    let (min_lat, max_lat) = (*node_lat.iter().min().unwrap_or(&0), *node_lat.iter().max().unwrap_or(&0));
+    let (min_lon, max_lon) = (*node_lon.iter().min().unwrap_or(&0), *node_lon.iter().max().unwrap_or(&0));
+    let all_lat = node_lat.iter().chain(&geom_lat);
+    let min_lat = all_lat.clone().copied().min().unwrap_or(min_lat);
+    let max_lat = all_lat.copied().max().unwrap_or(max_lat);
+    let all_lon = node_lon.iter().chain(&geom_lon);
+    let min_lon = all_lon.clone().copied().min().unwrap_or(min_lon);
+    let max_lon = all_lon.copied().max().unwrap_or(max_lon);
+    let grid = GridSpec {
+        min_lat,
+        min_lon,
+        cell: CELL,
+        nx: ((max_lon as i64 - min_lon as i64) / CELL as i64 + 1) as u32,
+        ny: ((max_lat as i64 - min_lat as i64) / CELL as i64 + 1) as u32,
+    };
+    let mut cell_edge: Vec<(u32, u32)> = Vec::new();
+    for e in 0..m {
+        if e_info[e].island {
+            continue;
+        }
+        let mut pts = vec![(node_lat[e_from[e] as usize], node_lon[e_from[e] as usize])];
+        for k in geom_first[e] as usize..geom_first[e + 1] as usize {
+            pts.push((geom_lat[k], geom_lon[k]));
+        }
+        pts.push((node_lat[e_to[e] as usize], node_lon[e_to[e] as usize]));
+        for s in pts.windows(2) {
+            let cy0 = (s[0].0.min(s[1].0) - min_lat) / CELL;
+            let cy1 = (s[0].0.max(s[1].0) - min_lat) / CELL;
+            let cx0 = (s[0].1.min(s[1].1) - min_lon) / CELL;
+            let cx1 = (s[0].1.max(s[1].1) - min_lon) / CELL;
+            for cy in cy0..=cy1 {
+                for cx in cx0..=cx1 {
+                    cell_edge.push((cy as u32 * grid.nx + cx as u32, e as u32));
+                }
+            }
+        }
+    }
+    cell_edge.sort_unstable();
+    cell_edge.dedup();
+    let cells = (grid.nx * grid.ny) as usize;
+    let mut grid_first = vec![0u32; cells + 1];
+    for &(c, _) in &cell_edge {
+        grid_first[c as usize + 1] += 1;
+    }
+    for c in 0..cells {
+        grid_first[c + 1] += grid_first[c];
+    }
+    let grid_edge: Vec<u32> = cell_edge.iter().map(|&(_, e)| e).collect();
+
+    // ---- names
+    let mut name_off = vec![0u32];
+    let mut name_bytes = Vec::new();
+    for s in &names.list {
+        name_bytes.extend_from_slice(s.as_bytes());
+        name_off.push(name_bytes.len() as u32);
+    }
+
+    let mut s = Sections::new();
+    s.set_i32(S_NODE_LAT, &node_lat);
+    s.set_i32(S_NODE_LON, &node_lon);
+    s.set_u32(S_FIRST_OUT, &first_out);
+    s.set_u32(S_OUT, &out_d);
+    s.set_u32(S_EDGE_FROM, &e_from);
+    s.set_u32(S_EDGE_TO, &e_to);
+    s.set_u32(S_EDGE_LEN, &e_len);
+    s.set_u32(S_EDGE_INFO, &e_info.iter().map(|i| i.pack()).collect::<Vec<_>>());
+    s.set_u32(S_EDGE_NAME, &e_name);
+    s.set_u32(S_EDGE_REF, &e_ref);
+    s.set_u32(S_GEOM_FIRST, &geom_first);
+    s.set_i32(S_GEOM_LAT, &geom_lat);
+    s.set_i32(S_GEOM_LON, &geom_lon);
+    s.set_u32(S_NAME_OFF, &name_off);
+    s.set_bytes(S_NAME_BYTES, name_bytes);
+    s.set_u32(S_RESTR_FROM, &pairs.iter().map(|p| p.0).collect::<Vec<_>>());
+    s.set_u32(S_RESTR_TO, &pairs.iter().map(|p| p.1).collect::<Vec<_>>());
+    s.set_u32(S_GRID_FIRST, &grid_first);
+    s.set_u32(S_GRID_EDGE, &grid_edge);
+    s.set_u32(S_CTRL_DEDGE, &ctrl.iter().map(|c| c.0).collect::<Vec<_>>());
+    s.set_u32(S_CTRL_KIND, &ctrl.iter().map(|c| c.1 as u32).collect::<Vec<_>>());
+    s.write(out, grid)?;
+    log(&format!("wrote {} ({:.1?})", out.display(), t0.elapsed()));
+
+    Ok(BuildStats {
+        ways: ways.len(),
+        nodes: n,
+        edges: m,
+        island_edges,
+        restrictions: restrictions.len(),
+        restrictions_used: used,
+        controls: ctrl.len(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maxspeed() {
+        assert_eq!(parse_maxspeed("50"), Some(50.0));
+        assert_eq!(parse_maxspeed("DE:urban"), Some(50.0));
+        assert_eq!(parse_maxspeed("DE:zone30"), Some(30.0));
+        assert_eq!(parse_maxspeed("DE:zone:30"), Some(30.0));
+        assert!(parse_maxspeed("variable").is_none());
+    }
+
+    #[test]
+    fn oneway_and_access() {
+        let t = HashMap::from([("highway", "residential"), ("oneway", "yes")]);
+        let a = way_attr(&t).unwrap();
+        assert!(a.speed_fwd > 0 && a.speed_bwd == 0);
+        let t = HashMap::from([("highway", "primary"), ("junction", "roundabout")]);
+        let a = way_attr(&t).unwrap();
+        assert!(a.roundabout && a.speed_bwd == 0);
+        let t = HashMap::from([("highway", "service"), ("access", "private")]);
+        assert!(way_attr(&t).is_none());
+        let t = HashMap::from([("highway", "service"), ("access", "no"), ("motor_vehicle", "yes")]);
+        assert!(way_attr(&t).is_some());
+        let t = HashMap::from([("highway", "footway")]);
+        assert!(way_attr(&t).is_none());
+    }
+}
