@@ -340,6 +340,34 @@ fn may_leave_service(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
     !seen
 }
 
+/// Edges a backward check may visit before it gives up and lets the search decide.
+const REACH_LIMIT: usize = 2_000;
+
+/// False when none of the directed edges `goal` can be reached from the start edge, proven by a backward search over
+/// allowed turns that closes before `REACH_LIMIT` edges. A failing fallback level would otherwise make the A* search
+/// everything reachable (about a second for Oberbayern); a target that needs a banned turnaround (the way out of a
+/// dead-end service road) is cut off after a handful of edges. The rules that depend on the route so far (driveways
+/// and tracks only at the ends) are left out, which only adds edges, so a "false" is always right.
+fn may_reach(g: &Graph, goal: &[u32], start_edge: u32, opts: &Options, fix: &Resolved) -> bool {
+    let mut seen: std::collections::HashSet<u32> = goal.iter().copied().collect();
+    let mut todo: Vec<u32> = seen.iter().copied().collect();
+    while let Some(b) = todo.pop() {
+        if b >> 1 == start_edge {
+            return true;
+        }
+        for &a in g.into(g.d_tail(b)) {
+            if !seen.contains(&a) && turn_cost(g, a, b, opts, fix).is_some() {
+                if seen.len() >= REACH_LIMIT {
+                    return true;
+                }
+                seen.insert(a);
+                todo.push(a);
+            }
+        }
+    }
+    false
+}
+
 pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteError> {
     let fix = corrections::resolve(g, &opts.corrections);
     // search cost of driving directed edge `d`, and of a turn (in distance mode only U-turns keep their penalty)
@@ -548,16 +576,25 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
     let levels = [(opts.side, true), (opts.side, false), (Side::Any, true), (Side::Any, false)];
     let mut had_targets = false;
     let mut found = None;
+    let mut failed: Vec<u32> = Vec::new(); // targets of the last level that could not be reached
     for (want, own_only) in levels {
         let tg = targets(want, own_only);
         if tg.is_empty() {
             continue;
         }
         had_targets = true;
+        let mut goal: Vec<u32> = tg.iter().map(|t| t.dedge).collect();
+        goal.sort_unstable();
+        goal.dedup();
+        if goal == failed || !may_reach(g, &goal, start.edge, opts, &fix) {
+            failed = goal;
+            continue;
+        }
         if let Some((b, parent)) = search(&tg) {
             found = Some((tg, b, parent, want));
             break;
         }
+        failed = goal;
     }
     let Some((tg, best, parent, want)) = found else {
         return Err(if had_targets { RouteError::NoRoute } else { RouteError::NoRoadNearTarget });

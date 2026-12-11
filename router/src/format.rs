@@ -200,6 +200,8 @@ pub struct Graph {
     map: Mmap,
     sec: [(usize, usize); NSEC],
     pub grid: GridSpec,
+    /// directed edges entering each node (CSR: first, edges), built on first use
+    into: std::sync::OnceLock<(Vec<u32>, Vec<u32>)>,
 }
 
 #[derive(Debug)]
@@ -252,7 +254,7 @@ impl Graph {
             }
             *s = (o, l);
         }
-        Ok(Graph { map, sec, grid })
+        Ok(Graph { map, sec, grid, into: std::sync::OnceLock::new() })
     }
 
     fn u32s(&self, s: usize) -> &[u32] {
@@ -278,6 +280,33 @@ impl Graph {
     pub fn out(&self, n: u32) -> &[u32] {
         let f = self.u32s(S_FIRST_OUT);
         &self.u32s(S_OUT)[f[n as usize] as usize..f[n as usize + 1] as usize]
+    }
+    /// Directed edges entering node `n` (the reverse of `out`, built from it on first use: about 10 MB and a few
+    /// tens of milliseconds for Oberbayern).
+    pub fn into(&self, n: u32) -> &[u32] {
+        let (first, list) = self.into.get_or_init(|| {
+            let n = self.node_count();
+            let mut first = vec![0u32; n + 1];
+            for v in 0..n as u32 {
+                for &d in self.out(v) {
+                    first[self.d_head(d) as usize + 1] += 1;
+                }
+            }
+            for v in 0..n {
+                first[v + 1] += first[v];
+            }
+            let mut fill = first.clone();
+            let mut list = vec![0u32; first[n] as usize];
+            for v in 0..n as u32 {
+                for &d in self.out(v) {
+                    let h = self.d_head(d) as usize;
+                    list[fill[h] as usize] = d;
+                    fill[h] += 1;
+                }
+            }
+            (first, list)
+        });
+        &list[first[n as usize] as usize..first[n as usize + 1] as usize]
     }
     pub fn edge_from(&self, e: u32) -> u32 {
         self.u32s(S_EDGE_FROM)[e as usize]
