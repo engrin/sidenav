@@ -7,15 +7,16 @@ traffic). The route is planned so you approach from the matching direction, and 
 "Ihr Ziel befindet sich rechts" / "Your destination is on the right".
 
 > Status: early development. The router core works and is tested on Bremen and Oberbayern data. Offline address
-> search (tachyon) works on the command line. The Android app is next.
+> search (tachyon) works on the command line. The Android app builds (search, route overview, offline map); turn-by-turn
+> guidance and voice are next.
 
 ## Components
 
 | Path | What it is | Status |
 |---|---|---|
-| `router/` | Own offline car router in Rust. One compact, read-only, memory-mapped file per region (`.snr`), in the style of [tachyon](https://github.com/marselnenaj/tachyon). Target side is part of the core search. | working (Bremen) |
+| `router/` | Own offline car router in Rust. One compact, read-only, memory-mapped file per region (`.snr`), in the style of [tachyon](https://github.com/marselnenaj/tachyon). Target side is part of the core search. | working (Bremen, Oberbayern) |
 | `search/` | Offline address search: a thin Rust layer over [tachyon](https://github.com/marselnenaj/tachyon) (MIT). One memory-mapped `.idx` file per region. Returns the point and the street to give the router. | working (CLI) |
-| `android/` | The SideNav app (Kotlin, MapLibre map, package `net.sidenav.app`). Calls the router and search through JNI (`bridge/`). | skeleton, not yet compiled |
+| `android/` | The SideNav app (Kotlin, MapLibre map, package `net.sidenav.app`). Calls the router and search through JNI (`bridge/`). | builds; search and route overview, not yet tested on a device |
 | `data/` | OSM extracts and built data files. Not committed. | local only |
 | `scripts/` | Setup and helper scripts. | |
 
