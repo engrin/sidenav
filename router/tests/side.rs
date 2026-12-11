@@ -64,7 +64,7 @@ fn arrives_on_requested_side() {
                 Ok(r) => r,
                 Err(e) => panic!("case {i} {side:?}: {e}: --from {},{} --to {},{}", from.lat, from.lon, target.lat, target.lon),
             };
-            assert!(r.side_satisfied, "case {i}: {side:?} side not reachable on a two-way street");
+            assert!(r.side_satisfied, "case {i}: {side:?} side not reachable on a two-way street: --from {},{} --to {},{}", from.lat, from.lon, target.lat, target.lon);
             assert_eq!(r.arrive_side, Some(side), "case {i}: asked for {side:?}");
             let last = r.steps.last().unwrap();
             let expect = if side == Side::Right { "rechts" } else { "links" };
