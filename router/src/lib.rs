@@ -11,6 +11,7 @@ pub mod format;
 pub mod geo;
 pub mod guide;
 pub mod route;
+pub mod speech;
 
 pub use format::Graph;
 pub use geo::P;
