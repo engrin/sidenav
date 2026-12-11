@@ -51,6 +51,7 @@ fun RouteScreen(s: UiState, region: Region, onOptimize: (Optimize) -> Unit, onBa
         Column(Modifier.padding(16.dp, 12.dp)) {
             Text(dest.label.substringBefore(", "), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(listOfNotNull(dest.postcode, dest.city).joinToString(" "), fontSize = 15.sp, color = C.muted)
+            Text("Start: " + (s.start?.label?.substringBefore(", ") ?: "Mein Standort"), fontSize = 14.sp, color = C.muted)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val route = (result as? RouteResult.Ok)?.route
