@@ -5,7 +5,8 @@ plugins {
 
 android {
     namespace = "net.sidenav.app"
-    compileSdk = 36
+    // Compose 1.13 needs API 37.1 or later to compile against; targetSdk stays separate
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
@@ -32,28 +33,38 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
 
-    sourceSets {
-        getByName("main") { jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs")) }
+// Router and search in Rust: ../bridge built with cargo-ndk into <abi>/libsidenav_bridge.so, handed to AGP as a
+// generated jniLibs directory (AGP 9 wants that through the Variant API, which also wires the task dependency).
+abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:OutputDirectory abstract val outDir: DirectoryProperty
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val crateDir: DirectoryProperty
+    @get:Internal abstract val ndkDir: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        exec.exec {
+            workingDir(crateDir.get().asFile)
+            environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
+            commandLine("cargo", "ndk", "-t", "arm64-v8a", "-P", "26", "-o", outDir.get().asFile.absolutePath, "build", "--release")
+        }
     }
 }
 
-// Router and search in Rust: ../bridge built with cargo-ndk into build/rustJniLibs/<abi>/libsidenav_bridge.so
-val repo = rootDir.parentFile
-val cargoBuild by tasks.registering(Exec::class) {
+val repo: File = rootDir.parentFile
+val cargoBuild = tasks.register<CargoNdk>("cargoBuild") {
     description = "Builds libsidenav_bridge.so for Android with cargo-ndk"
-    workingDir = repo.resolve("bridge")
-    val out = layout.buildDirectory.dir("rustJniLibs").get().asFile
-    val ndk = androidComponents.sdkComponents.ndkDirectory
-    commandLine("cargo", "ndk", "-t", "arm64-v8a", "-P", "26", "-o", out.absolutePath, "build", "--release")
-    doFirst { environment("ANDROID_NDK_HOME", ndk.get().asFile.absolutePath) }
+    crateDir.set(repo.resolve("bridge"))
+    ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
     for (crate in listOf("bridge", "router", "search")) {
-        inputs.dir(repo.resolve("$crate/src"))
-        inputs.file(repo.resolve("$crate/Cargo.toml"))
+        sources.from(repo.resolve("$crate/src"), repo.resolve("$crate/Cargo.toml"), repo.resolve("$crate/Cargo.lock"))
     }
-    outputs.dir(out)
 }
-tasks.named("preBuild") { dependsOn(cargoBuild) }
+androidComponents {
+    onVariants { v -> v.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoNdk::outDir) }
+}
 
 dependencies {
     implementation(libs.androidx.core)
