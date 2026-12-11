@@ -1,0 +1,142 @@
+package net.sidenav.app.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class LatLon(val lat: Double, val lon: Double)
+
+enum class Side(val wire: String) {
+    RIGHT("right"), LEFT("left"), ANY("any");
+
+    companion object {
+        fun of(s: String?): Side? = entries.firstOrNull { it.wire == s }
+    }
+}
+
+enum class Optimize(val wire: String) { TIME("time"), DISTANCE("distance") }
+
+enum class PlaceKind { ADDRESS, STREET, LOCALITY, POI }
+
+data class Place(
+    val kind: PlaceKind,
+    val label: String,
+    val point: LatLon,
+    val name: String,
+    val street: String?,
+    val housenumber: String?,
+    val postcode: String?,
+    val city: String?,
+    val osmTag: String,
+    /** The street the route must end on; null for towns and villages. */
+    val targetStreet: String?,
+)
+
+data class Step(
+    val kind: String,
+    val modifier: String?,
+    val road: String,
+    val exit: Int?,
+    val location: LatLon,
+    val atM: Double,
+    val distanceM: Double,
+    /** German instruction, as shown and spoken. */
+    val text: String,
+)
+
+data class Route(
+    val distanceM: Double,
+    val durationS: Double,
+    val geometry: List<LatLon>,
+    val steps: List<Step>,
+    /** The side the destination is actually on when arriving; null at the end of a dead end. */
+    val arriveSide: Side?,
+    val requestedSide: Side,
+    val sideSatisfied: Boolean,
+    val targetStreetFound: Boolean?,
+)
+
+sealed interface RouteResult {
+    data class Ok(val route: Route) : RouteResult
+    data class Failed(val code: String, val message: String) : RouteResult
+}
+
+data class RouteRequest(
+    val from: LatLon,
+    val to: LatLon,
+    val side: Side,
+    val targetStreet: String?,
+    val optimize: Optimize,
+    /** Compass direction the car is facing, when known (GPS bearing while moving). */
+    val heading: Double? = null,
+) {
+    fun toJson(): String = JSONObject().apply {
+        put("from", JSONArray().put(from.lat).put(from.lon))
+        put("to", JSONArray().put(to.lat).put(to.lon))
+        put("side", side.wire)
+        put("target_street", targetStreet ?: JSONObject.NULL)
+        put("optimize", optimize.wire)
+        put("heading", heading ?: JSONObject.NULL)
+    }.toString()
+}
+
+/** Parsing of the bridge's JSON. Plain functions, so the JVM unit tests can run them. */
+object Json {
+    fun places(json: String): List<Place> {
+        val a = JSONArray(json)
+        return (0 until a.length()).map { place(a.getJSONObject(it)) }
+    }
+
+    fun place(o: JSONObject) = Place(
+        kind = when (o.getString("kind")) {
+            "address" -> PlaceKind.ADDRESS
+            "street" -> PlaceKind.STREET
+            "locality" -> PlaceKind.LOCALITY
+            else -> PlaceKind.POI
+        },
+        label = o.getString("label"),
+        point = LatLon(o.getDouble("lat"), o.getDouble("lon")),
+        name = o.getString("name"),
+        street = o.str("street"),
+        housenumber = o.str("housenumber"),
+        postcode = o.str("postcode"),
+        city = o.str("city"),
+        osmTag = o.getString("osm_tag"),
+        targetStreet = o.str("target_street"),
+    )
+
+    fun routeResult(json: String): RouteResult {
+        val o = JSONObject(json)
+        if (!o.getBoolean("ok")) return RouteResult.Failed(o.getString("error"), o.optString("message"))
+        val r = o.getJSONObject("route")
+        val geo = r.getJSONArray("geometry")
+        val steps = r.getJSONArray("steps")
+        return RouteResult.Ok(
+            Route(
+                distanceM = r.getDouble("distance_m"),
+                durationS = r.getDouble("duration_s"),
+                geometry = (0 until geo.length()).map { latLon(geo.getJSONObject(it)) },
+                steps = (0 until steps.length()).map { step(steps.getJSONObject(it)) },
+                arriveSide = Side.of(r.str("arrive_side")),
+                requestedSide = Side.of(r.str("requested_side")) ?: Side.ANY,
+                sideSatisfied = r.getBoolean("side_satisfied"),
+                targetStreetFound = if (r.isNull("target_street_found")) null else r.getBoolean("target_street_found"),
+            )
+        )
+    }
+
+    private fun step(o: JSONObject) = Step(
+        kind = o.getString("kind"),
+        modifier = o.str("modifier"),
+        road = o.getString("road"),
+        exit = if (o.isNull("exit")) null else o.getInt("exit"),
+        location = latLon(o.getJSONObject("location")),
+        atM = o.getDouble("at_m"),
+        distanceM = o.getDouble("distance_m"),
+        text = o.getString("text"),
+    )
+
+    private fun latLon(o: JSONObject) = LatLon(o.getDouble("lat"), o.getDouble("lon"))
+
+    /** A string field, or null when missing or JSON null (optString would give "null"). */
+    private fun JSONObject.str(k: String): String? = if (isNull(k)) null else getString(k)
+}

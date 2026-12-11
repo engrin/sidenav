@@ -1,3 +1,9 @@
 data/
 target/
 *.snr
+
+# Android
+android/.gradle/
+android/**/build/
+android/local.properties
+.kotlin/
