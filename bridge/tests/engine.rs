@@ -50,3 +50,24 @@ fn reverse_finds_the_address() {
     let places: Value = serde_json::from_str(&e.reverse(48.1028, 11.54045, 3)).unwrap();
     assert!(places.as_array().unwrap().iter().any(|p| p["street"] == "Plinganserstraße"), "{places}");
 }
+
+#[test]
+fn corrections_are_checked_against_the_roads() {
+    let Some(e) = engine() else { return };
+    let ok: Value = serde_json::from_str(&e.check_corrections(
+        "[[correction]]\nkind = \"stop\"\nat = [48.07578, 10.92752]\nheading = 180\n\n\
+         [[correction]]\nkind = \"give_way\"\nat = [47.0, 10.0]\nnote = \"far off\"\n",
+    ))
+    .unwrap();
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert_eq!(ok["count"], 2);
+    let un = ok["unmatched"].as_array().unwrap();
+    assert_eq!(un.len(), 1, "{ok}");
+    assert_eq!(un[0]["index"], 2);
+    assert_eq!(un[0]["kind"], "give_way");
+    assert_eq!(un[0]["note"], "far off");
+
+    let bad: Value = serde_json::from_str(&e.check_corrections("[[correction]]\nkind = \"stopp\"\n")).unwrap();
+    assert_eq!(bad["ok"], false);
+    assert!(bad["message"].as_str().unwrap().contains("stopp"), "{bad}");
+}

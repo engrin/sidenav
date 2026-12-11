@@ -17,5 +17,8 @@ internal object Native {
     /** `{"ok":true,"route":{…}}` or `{"ok":false,"error":"…","message":"…"}`. */
     @JvmStatic external fun route(handle: Long, request: String): String
 
+    /** A corrections file checked against the region (see `Engine::check_corrections` in the bridge). */
+    @JvmStatic external fun checkCorrections(handle: Long, text: String): String
+
     @JvmStatic external fun close(handle: Long)
 }

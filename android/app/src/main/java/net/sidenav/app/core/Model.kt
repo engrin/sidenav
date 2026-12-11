@@ -124,6 +124,21 @@ object Json {
         )
     }
 
+    fun correctionsCheck(json: String): CorrectionsCheck {
+        val o = JSONObject(json)
+        if (!o.getBoolean("ok")) return CorrectionsCheck(o.getString("message"), 0, emptyList())
+        val a = o.getJSONArray("unmatched")
+        return CorrectionsCheck(
+            error = null,
+            count = o.getInt("count"),
+            unmatched = (0 until a.length()).map { i ->
+                val u = a.getJSONObject(i)
+                val at = u.getJSONArray("at")
+                Unmatched(u.getInt("index"), u.getString("kind"), LatLon(at.getDouble(0), at.getDouble(1)), u.str("note"))
+            },
+        )
+    }
+
     private fun step(o: JSONObject) = Step(
         kind = o.getString("kind"),
         modifier = o.str("modifier"),

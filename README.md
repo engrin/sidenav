@@ -121,8 +121,10 @@ street. Typos work (`plingansr 134`). `reverse --at LAT,LON` lists what is at a 
 
 ### Your own corrections
 
-The map can lack a stop sign or have a wrong one. Put such local knowledge in a corrections file and pass it with
-`--corrections`. It is matched by position and direction of travel, so it keeps working after you rebuild a region from
+The map can lack a stop sign or have a wrong one. Put such local knowledge in a corrections file: in the app under
+"Menü" → "Korrekturen" (load it from a web address or edit it on the phone), on the command line with `--corrections`.
+Shared corrections are published with the page:
+[corrections.toml](https://engrin.github.io/sidenav/corrections.toml) (source: `site/corrections.toml`). It is matched by position and direction of travel, so it keeps working after you rebuild a region from
 a newer extract:
 
 ```toml

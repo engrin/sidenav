@@ -33,6 +33,8 @@ class Engine private constructor(private var handle: Long) : Closeable {
 
     fun route(req: RouteRequest): RouteResult = Json.routeResult(Native.route(live(), req.toJson()))
 
+    fun checkCorrections(text: String): CorrectionsCheck = Json.correctionsCheck(Native.checkCorrections(live(), text))
+
     @Synchronized
     override fun close() {
         if (handle != 0L) Native.close(handle)
