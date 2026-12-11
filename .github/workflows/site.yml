@@ -1,0 +1,55 @@
+# Publishes the public page on GitHub Pages: site/index.html filled by scripts/site.py with the latest app release
+# and the map catalogs (maps/snr<N>.json, read by the app). Runs when the page changes, after every map build and
+# every app release, and by hand.
+name: Site
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["site/**", "scripts/site.py", ".github/workflows/site.yml"]
+  workflow_run:
+    workflows: ["Maps", "Release APK"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p catalogs
+          for tag in $(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^maps-snr' || true); do
+            gh release download "$tag" -p catalog.json -O "catalogs/${tag#maps-}.json" || echo "$tag: no catalog yet"
+          done
+          gh release view --json tagName,publishedAt,assets > app.json 2>/dev/null || echo '{}' > app.json
+          python3 scripts/site.py --catalogs catalogs --app app.json --repo "$GITHUB_REPOSITORY" --out _site
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
