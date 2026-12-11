@@ -39,8 +39,12 @@ data class Step(
     val location: LatLon,
     val atM: Double,
     val distanceM: Double,
-    /** German instruction, as shown and spoken. */
+    /** German instruction, as shown. */
     val text: String,
+    /** German phrase to speak, lower case, without timing ("links abbiegen auf die Plinganserstraße, B elf"). */
+    val say: String = "",
+    /** The same without the road, for "Danach …". */
+    val sayShort: String = "",
 )
 
 data class Route(
@@ -148,6 +152,8 @@ object Json {
         atM = o.getDouble("at_m"),
         distanceM = o.getDouble("distance_m"),
         text = o.getString("text"),
+        say = o.optString("say"),
+        sayShort = o.optString("say_short"),
     )
 
     private fun latLon(o: JSONObject) = LatLon(o.getDouble("lat"), o.getDouble("lon"))
