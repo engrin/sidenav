@@ -2,7 +2,7 @@
 //! that exchange JSON strings, so new route options or result fields need no new JNI signatures.
 //!
 //! All logic is in [`Engine`], plain Rust that the tests run on the host; the `Java_*` functions only convert
-//! arguments, catch panics and turn errors into Java exceptions. The Kotlin side is `app.sidenav.core.Native`.
+//! arguments, catch panics and turn errors into Java exceptions. The Kotlin side is `net.sidenav.app.core.Native`.
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jdouble, jint, jlong, jstring};
@@ -158,7 +158,7 @@ unsafe fn engine<'a>(h: jlong) -> Result<&'a Engine, String> {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_sidenav_core_Native_open(
+pub extern "system" fn Java_net_sidenav_app_core_Native_open(
     mut env: JNIEnv,
     _: JClass,
     snr: JString,
@@ -182,7 +182,7 @@ pub extern "system" fn Java_app_sidenav_core_Native_open(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_sidenav_core_Native_search(
+pub extern "system" fn Java_net_sidenav_app_core_Native_search(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -200,7 +200,7 @@ pub extern "system" fn Java_app_sidenav_core_Native_search(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_sidenav_core_Native_reverse(
+pub extern "system" fn Java_net_sidenav_app_core_Native_reverse(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -212,7 +212,7 @@ pub extern "system" fn Java_app_sidenav_core_Native_reverse(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_sidenav_core_Native_route(mut env: JNIEnv, _: JClass, h: jlong, request: JString) -> jstring {
+pub extern "system" fn Java_net_sidenav_app_core_Native_route(mut env: JNIEnv, _: JClass, h: jlong, request: JString) -> jstring {
     answer(&mut env, |env| {
         let e = unsafe { engine(h) }?;
         let req = string(env, &request).ok_or("request is null")?;
@@ -221,7 +221,7 @@ pub extern "system" fn Java_app_sidenav_core_Native_route(mut env: JNIEnv, _: JC
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_sidenav_core_Native_close(_: JNIEnv, _: JClass, h: jlong) {
+pub extern "system" fn Java_net_sidenav_app_core_Native_close(_: JNIEnv, _: JClass, h: jlong) {
     if h != 0 {
         // Safety: the Kotlin side hands over each handle from open() once and never uses it again.
         drop(unsafe { Box::from_raw(h as *mut Engine) });

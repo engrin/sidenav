@@ -1,0 +1,31 @@
+{
+  "version": 8,
+  "name": "SideNav dunkel",
+  "sources": {
+    "basemap": { "type": "vector", "url": "{PMTILES}", "attribution": "© OpenStreetMap" }
+  },
+  "layers": [
+    { "id": "background", "type": "background", "paint": { "background-color": "#0b0e13" } },
+    { "id": "earth", "type": "fill", "source": "basemap", "source-layer": "earth", "paint": { "fill-color": "#11161d" } },
+    { "id": "green", "type": "fill", "source": "basemap", "source-layer": "landuse",
+      "filter": ["in", ["get", "kind"], ["literal", ["park", "forest", "wood", "nature_reserve", "grass", "meadow", "cemetery", "golf_course"]]],
+      "paint": { "fill-color": "#14241b" } },
+    { "id": "water", "type": "fill", "source": "basemap", "source-layer": "water", "paint": { "fill-color": "#10243a" } },
+    { "id": "buildings", "type": "fill", "source": "basemap", "source-layer": "buildings", "minzoom": 14,
+      "paint": { "fill-color": "#1b222c" } },
+    { "id": "roads-minor", "type": "line", "source": "basemap", "source-layer": "roads",
+      "filter": ["in", ["get", "kind"], ["literal", ["minor_road", "other"]]], "minzoom": 12,
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": { "line-color": "#2e3743", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 12, 0.5, 18, 14] } },
+    { "id": "roads-major", "type": "line", "source": "basemap", "source-layer": "roads",
+      "filter": ["==", ["get", "kind"], "major_road"],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": { "line-color": "#3f4a57", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 8, 0.6, 18, 18] } },
+    { "id": "roads-highway", "type": "line", "source": "basemap", "source-layer": "roads",
+      "filter": ["==", ["get", "kind"], "highway"],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": { "line-color": "#56606d", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 6, 0.8, 18, 22] } },
+    { "id": "boundaries", "type": "line", "source": "basemap", "source-layer": "boundaries",
+      "paint": { "line-color": "#3a4552", "line-dasharray": [3, 2], "line-width": 1 } }
+  ]
+}

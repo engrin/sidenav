@@ -1,0 +1,68 @@
+package net.sidenav.app.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The JSON shapes come from bridge/src/lib.rs; these samples are cut from its real output. */
+class JsonTest {
+    @Test
+    fun places() {
+        val p = Json.places(
+            """[{"kind":"address","label":"Plinganserstraße 134, 81369 München","lat":48.1028,"lon":11.54045,
+               "name":"Plinganserstraße","street":"Plinganserstraße","housenumber":"134","postcode":"81369",
+               "city":"München","osm_tag":"place=house","target_street":"Plinganserstraße"},
+               {"kind":"locality","label":"Penzing","lat":48.07,"lon":10.93,"name":"Penzing","street":null,
+               "housenumber":null,"postcode":null,"city":null,"osm_tag":"place=village","target_street":null}]"""
+        )
+        assertEquals(PlaceKind.ADDRESS, p[0].kind)
+        assertEquals("Plinganserstraße", p[0].targetStreet)
+        assertEquals(LatLon(48.1028, 11.54045), p[0].point)
+        assertEquals(PlaceKind.LOCALITY, p[1].kind)
+        assertNull(p[1].targetStreet)
+        assertNull(p[1].street)
+    }
+
+    @Test
+    fun routeOk() {
+        val r = Json.routeResult(
+            """{"ok":true,"route":{"distance_m":56800.0,"duration_s":2520.0,
+               "geometry":[{"lat":48.07,"lon":10.92},{"lat":48.10,"lon":11.54}],
+               "steps":[{"kind":"arrive","modifier":null,"road":"Plinganserstraße","exit":null,
+                 "location":{"lat":48.10,"lon":11.54},"at_m":56800.0,"distance_m":0.0,"bearing_before":10.0,
+                 "bearing_after":10.0,"text":"Sie haben Ihr Ziel erreicht. Es befindet sich rechts."}],
+               "arrive_side":"right","requested_side":"right","side_satisfied":true,"target_street_found":true}}"""
+        )
+        assertTrue(r is RouteResult.Ok)
+        val route = (r as RouteResult.Ok).route
+        assertEquals(Side.RIGHT, route.arriveSide)
+        assertEquals(2, route.geometry.size)
+        assertNull(route.steps[0].modifier)
+        assertEquals(true, route.targetStreetFound)
+    }
+
+    @Test
+    fun routeFailed() {
+        val r = Json.routeResult("""{"ok":false,"error":"no_route","message":"no route found"}""")
+        assertEquals(RouteResult.Failed("no_route", "no route found"), r)
+    }
+
+    @Test
+    fun requestHasNullsNotStrings() {
+        val j = RouteRequest(LatLon(1.0, 2.0), LatLon(3.0, 4.0), Side.LEFT, null, Optimize.DISTANCE).toJson()
+        val o = org.json.JSONObject(j)
+        assertTrue(o.isNull("target_street"))
+        assertEquals("left", o.getString("side"))
+        assertEquals(3.0, o.getJSONArray("to").getDouble(0), 0.0)
+    }
+
+    @Test
+    fun germanFormats() {
+        assertEquals("850 m", Format.distance(830.0))
+        assertEquals("1,6 km", Format.distance(1600.0))
+        assertEquals("57 km", Format.distance(56_800.0))
+        assertEquals("42 Min", Format.duration(2520.0))
+        assertEquals("1 Std 5 Min", Format.duration(3900.0))
+    }
+}

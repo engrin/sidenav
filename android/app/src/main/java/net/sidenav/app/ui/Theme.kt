@@ -1,0 +1,40 @@
+package net.sidenav.app.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+
+/** Colours of the design canvas. Amber means the destination side, and nothing else. */
+object C {
+    val bg = Color(0xFF0B0E13)
+    val surface = Color(0xFF141A22)
+    val raised = Color(0xFF1F2731)
+    val border = Color(0xFF2C3643)
+    val text = Color(0xFFEEF2F6)
+    val muted = Color(0xFFA3AEBB)
+    val route = Color(0xFF3DA5FF)
+    val routeDark = Color(0xFF233246)
+    val side = Color(0xFFFFB020)
+    val onSide = Color(0xFF1A1200)
+    val error = Color(0xFFFF8A7A)
+}
+
+@Composable
+fun SideNavTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = C.route,
+            onPrimary = Color(0xFF06121F),
+            background = C.bg,
+            onBackground = C.text,
+            surface = C.surface,
+            onSurface = C.text,
+            surfaceVariant = C.raised,
+            onSurfaceVariant = C.muted,
+            outline = C.border,
+            error = C.error,
+        ),
+        content = content,
+    )
+}

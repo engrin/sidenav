@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- dark only (driving at night); Compose draws everything, this only colours the window before it starts -->
+    <style name="Theme.SideNav" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0b0e13</item>
+        <item name="android:statusBarColor">#0b0e13</item>
+        <item name="android:navigationBarColor">#0b0e13</item>
+    </style>
+</resources>
