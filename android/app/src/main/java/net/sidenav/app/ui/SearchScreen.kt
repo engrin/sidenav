@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,9 +47,13 @@ fun SearchScreen(
     onChoose: (Place) -> Unit,
     onSide: (Side) -> Unit,
     onPlan: () -> Unit,
+    onLicences: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Wohin?", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Wohin?", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onLicences) { Text("Lizenzen", fontSize = 14.sp, color = C.muted) }
+        }
         OutlinedTextField(
             value = s.query,
             onValueChange = onQuery,

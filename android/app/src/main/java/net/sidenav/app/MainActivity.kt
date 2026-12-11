@@ -13,9 +13,13 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.sidenav.app.ui.LicencesScreen
 import net.sidenav.app.ui.MessageScreen
 import net.sidenav.app.ui.MissingDataScreen
 import net.sidenav.app.ui.RouteScreen
@@ -31,6 +35,7 @@ class MainActivity : ComponentActivity() {
             SideNavTheme {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val s by vm.state.collectAsStateWithLifecycle()
+                    var licences by rememberSaveable { mutableStateOf(false) }
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                         if (granted) vm.startLocation()
                     }
@@ -42,13 +47,17 @@ class MainActivity : ComponentActivity() {
                             permission.launch(p)
                         }
                     }
+                    if (licences) {
+                        LicencesScreen { licences = false }
+                        return@Surface
+                    }
                     when (val d = s.data) {
                         Data.Loading -> MessageScreen("SideNav", "Kartendaten werden geöffnet …")
                         is Data.Missing -> MissingDataScreen(d.dir.path, vm::loadRegion)
                         is Data.Failed -> MessageScreen("Kartendaten defekt", d.message)
                         is Data.Ready ->
                             if (s.routes.isEmpty()) {
-                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan)
+                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan) { licences = true }
                             } else {
                                 RouteScreen(s, d.region, vm::optimize, vm::back)
                             }
