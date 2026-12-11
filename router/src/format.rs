@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const HEADER: usize = 64;
 
 pub const S_NODE_LAT: usize = 0; // i32[n] degrees * 1e7
@@ -87,10 +87,13 @@ pub struct EdgeInfo {
     pub link: bool,
     /// not connected to the main network; never snapped to
     pub island: bool,
-    /// a private-style property entrance (`service=driveway`): only used at the very start or end of a route
+    /// a property entrance (`service=driveway`) or a farm track (`highway=track`): only used at the very start or
+    /// end of a route, never as a shortcut
     pub driveway: bool,
     /// in a tunnel (`tunnel=yes|building_passage|avalanche_protector`): no GPS, the app estimates the position
     pub tunnel: bool,
+    /// a farm or field track (`highway=track`, also flagged `driveway`): no side demand when arriving on it
+    pub track: bool,
 }
 
 impl EdgeInfo {
@@ -103,6 +106,7 @@ impl EdgeInfo {
             | (self.island as u32) << 22
             | (self.driveway as u32) << 23
             | (self.tunnel as u32) << 24
+            | (self.track as u32) << 25
     }
     pub fn unpack(v: u32) -> EdgeInfo {
         EdgeInfo {
@@ -114,6 +118,7 @@ impl EdgeInfo {
             island: v >> 22 & 1 == 1,
             driveway: v >> 23 & 1 == 1,
             tunnel: v >> 24 & 1 == 1,
+            track: v >> 25 & 1 == 1,
         }
     }
     pub fn speed(&self, dir: u32) -> u8 {

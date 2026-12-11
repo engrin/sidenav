@@ -22,6 +22,7 @@ struct WayAttr {
     speed_fwd: u8,
     speed_bwd: u8,
     tunnel: bool,
+    track: bool,
     /// posted limits (km/h, 0 = unknown, LIMIT_NONE = none)
     limit_fwd: u8,
     limit_bwd: u8,
@@ -150,6 +151,8 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
         "residential" => (class::RESIDENTIAL, false, 30.0),
         "living_street" => (class::LIVING_STREET, false, 7.0),
         "service" => (class::SERVICE, false, 15.0),
+        // farm and field tracks: often the only way to a farmstead; used like driveways, see `driveway` below
+        "track" => (class::SERVICE, false, 10.0),
         _ => return None,
     };
     if t.get("area") == Some(&"yes") {
@@ -193,7 +196,8 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
         class: cls,
         link,
         roundabout,
-        driveway: cls == class::SERVICE && t.get("service") == Some(&"driveway"),
+        track: hw == "track",
+        driveway: hw == "track" || (cls == class::SERVICE && t.get("service") == Some(&"driveway")),
         speed_fwd: if fwd { to_u8(sf) } else { 0 },
         speed_bwd: if bwd { to_u8(sb) } else { 0 },
         tunnel: matches!(t.get("tunnel").copied(), Some("yes" | "building_passage" | "avalanche_protector")),
@@ -253,22 +257,77 @@ impl Names {
     }
 }
 
-struct UnionFind(Vec<u32>);
-impl UnionFind {
-    fn find(&mut self, mut x: u32) -> u32 {
-        while self.0[x as usize] != x {
-            let p = self.0[self.0[x as usize] as usize];
-            self.0[x as usize] = p;
-            x = p;
+/// Strongly connected components of a directed graph on `n` nodes (Kosaraju, iterative): the component of each
+/// node, and the size of each component.
+fn scc(n: usize, arcs: &[(u32, u32)]) -> (Vec<u32>, Vec<usize>) {
+    let csr = |rev: bool| {
+        let mut first = vec![0u32; n + 1];
+        for &(a, b) in arcs {
+            first[if rev { b } else { a } as usize + 1] += 1;
         }
-        x
-    }
-    fn union(&mut self, a: u32, b: u32) {
-        let (a, b) = (self.find(a), self.find(b));
-        if a != b {
-            self.0[a as usize] = b;
+        for v in 0..n {
+            first[v + 1] += first[v];
+        }
+        let mut fill = first.clone();
+        let mut to = vec![0u32; arcs.len()];
+        for &(a, b) in arcs {
+            let (a, b) = if rev { (b, a) } else { (a, b) };
+            to[fill[a as usize] as usize] = b;
+            fill[a as usize] += 1;
+        }
+        (first, to)
+    };
+    let (ff, ft) = csr(false);
+    let (rf, rt) = csr(true);
+    // pass 1: nodes in order of finishing a depth-first search
+    let mut order = Vec::with_capacity(n);
+    let mut seen = vec![false; n];
+    let mut stack: Vec<(u32, u32)> = Vec::new();
+    for s in 0..n as u32 {
+        if seen[s as usize] {
+            continue;
+        }
+        seen[s as usize] = true;
+        stack.push((s, ff[s as usize]));
+        while let Some(top) = stack.last_mut() {
+            let (v, i) = *top;
+            if i < ff[v as usize + 1] {
+                top.1 += 1;
+                let w = ft[i as usize];
+                if !seen[w as usize] {
+                    seen[w as usize] = true;
+                    stack.push((w, ff[w as usize]));
+                }
+            } else {
+                order.push(v);
+                stack.pop();
+            }
         }
     }
+    // pass 2: on the reversed graph, latest finished first
+    let mut comp = vec![u32::MAX; n];
+    let mut size = Vec::new();
+    let mut todo = Vec::new();
+    for &s in order.iter().rev() {
+        if comp[s as usize] != u32::MAX {
+            continue;
+        }
+        let c = size.len() as u32;
+        comp[s as usize] = c;
+        let mut k = 1;
+        todo.push(s);
+        while let Some(v) = todo.pop() {
+            for &w in &rt[rf[v as usize] as usize..rf[v as usize + 1] as usize] {
+                if comp[w as usize] == u32::MAX {
+                    comp[w as usize] = c;
+                    k += 1;
+                    todo.push(w);
+                }
+            }
+        }
+        size.push(k);
+    }
+    (comp, size)
 }
 
 pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildStats, Box<dyn std::error::Error>> {
@@ -415,6 +474,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                             island: false,
                             driveway: w.attr.driveway,
                             tunnel: w.attr.tunnel,
+                            track: w.attr.track,
                         });
                         e_limit.push(w.attr.limit_fwd as u32 | (w.attr.limit_bwd as u32) << 8);
                         e_name.push(w.name);
@@ -460,28 +520,43 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     drop(node_ctrl);
     log(&format!("graph: {} nodes, {} edges", n, m));
 
-    // ---- islands: edges outside the largest connected component are never snapped to
-    let mut uf = UnionFind((0..n as u32).collect());
+    // ---- islands: edges not in a large strongly connected part of the network are never snapped to. Directed, so
+    // a pocket that can only be entered (one way in, the way out closed for construction) is an island too: a start
+    // there could not leave it. Small parts (a car park, a private estate cut off by access tags) are islands; large
+    // ones stay: an extract can split a region into big separate parts (Bremen and Bremerhaven). Tracks do not
+    // connect (they are only the first or last piece of a route); a track is usable when one end touches the network.
+    let mut arcs = Vec::new();
     for e in 0..m {
-        uf.union(e_from[e], e_to[e]);
+        let i = e_info[e];
+        if !i.track {
+            if i.speed_fwd > 0 {
+                arcs.push((e_from[e], e_to[e]));
+            }
+            if i.speed_bwd > 0 {
+                arcs.push((e_to[e], e_from[e]));
+            }
+        }
     }
-    let mut size: HashMap<u32, usize> = HashMap::new();
-    for v in 0..n as u32 {
-        *size.entry(uf.find(v)).or_default() += 1;
-    }
-    // Small components (a car park, a private estate cut off by access tags) are islands. Large ones stay: an
-    // extract can split a region into big separate parts (Bremen and Bremerhaven).
+    let (comp, size) = scc(n, &arcs);
+    drop(arcs);
+    let big = |v: u32| size[comp[v as usize] as usize] >= MIN_COMPONENT;
     let mut island_edges = 0;
     for e in 0..m {
-        if size[&uf.find(e_from[e])] < MIN_COMPONENT {
+        let (a, b) = (e_from[e], e_to[e]);
+        let ok = if e_info[e].track { big(a) || big(b) } else { big(a) && comp[a as usize] == comp[b as usize] };
+        if !ok {
             e_info[e].island = true;
             island_edges += 1;
         }
     }
 
-    // ---- adjacency (CSR over allowed directed edges)
+    // ---- adjacency (CSR over allowed directed edges). Islands are left out: never snapped to, and a route through
+    // one could not come back (that is what makes it an island), so searches never spend time in them.
     let mut deg = vec![0u32; n + 1];
     for e in 0..m {
+        if e_info[e].island {
+            continue;
+        }
         if e_info[e].speed_fwd > 0 {
             deg[e_from[e] as usize] += 1;
         }
@@ -496,6 +571,9 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     let mut fill = first_out.clone();
     let mut out_d = vec![0u32; first_out[n] as usize];
     for e in 0..m {
+        if e_info[e].island {
+            continue;
+        }
         if e_info[e].speed_fwd > 0 {
             let v = e_from[e] as usize;
             out_d[fill[v] as usize] = (e as u32) * 2;
@@ -713,5 +791,20 @@ mod tests {
         assert!(way_attr(&t).is_some());
         let t = HashMap::from([("highway", "footway")]);
         assert!(way_attr(&t).is_none());
+        let t = HashMap::from([("highway", "track")]);
+        let a = way_attr(&t).unwrap();
+        assert!(a.driveway && a.track);
+        let t = HashMap::from([("highway", "track"), ("motor_vehicle", "agricultural")]);
+        assert!(way_attr(&t).is_none());
+    }
+
+    #[test]
+    fn one_way_pocket_is_its_own_component() {
+        // 0 <-> 1 <-> 2, and 2 -> 3 -> 4 -> 3: the pocket {3, 4} can be entered but not left
+        let (c, size) = scc(5, &[(0, 1), (1, 0), (1, 2), (2, 1), (2, 3), (3, 4), (4, 3)]);
+        assert_eq!(c[0], c[2]);
+        assert_eq!(c[3], c[4]);
+        assert_ne!(c[2], c[3]);
+        assert_eq!(size[c[0] as usize], 3);
     }
 }

@@ -305,6 +305,9 @@ fn turn_cost(g: &Graph, a: u32, b: u32, opts: &Options, fix: &Resolved) -> Optio
     Some((t, t))
 }
 
+/// Search cost of driving on a track, relative to its travel time.
+const TRACK_FACTOR: f64 = 3.0;
+
 /// How far from the destination point roads are considered, metres.
 const TARGET_RADIUS_M: f64 = 300.0;
 
@@ -315,36 +318,71 @@ pub fn street_key(name: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Whether directed edge `d` was reached from the start through driveways only.
-fn started_in_driveway(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
+/// Whether a route that has driven `d` (a service road, driveway or track) may now join a public road: not when the
+/// service roads since the last public road include a driveway or track, unless they lead back to the start. So
+/// driveways and tracks are only the first or last piece of a route, never a shortcut, but the service roads behind
+/// them (a farm road reached over a track) can be the destination.
+fn may_leave_service(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
     let mut cur = d;
+    let mut seen = false;
     for _ in 0..64 {
+        let i = g.info(cur >> 1);
+        if i.class != class::SERVICE {
+            return !seen;
+        }
+        seen |= i.driveway;
         match parent.get(&cur) {
             Some(&p) if p | 1 == START => return true,
-            Some(&p) if g.info(p >> 1).driveway => cur = p,
-            _ => return false,
+            Some(&p) => cur = p,
+            None => return !seen,
         }
     }
-    false
+    !seen
 }
 
 pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteError> {
     let fix = corrections::resolve(g, &opts.corrections);
     // search cost of driving directed edge `d`, and of a turn (in distance mode only U-turns keep their penalty)
-    let cost_of = |d: u32| match opts.optimize {
-        Optimize::Time => g.d_time(d),
-        Optimize::Distance => g.edge_len_m(d >> 1) / DIST_SPEED,
+    // tracks count three times: the last resort to a farm, never a way round to the side of a public street
+    let cost_of = |d: u32| {
+        let c = match opts.optimize {
+            Optimize::Time => g.d_time(d),
+            Optimize::Distance => g.edge_len_m(d >> 1) / DIST_SPEED,
+        };
+        if g.info(d >> 1).track { c * TRACK_FACTOR } else { c }
     };
     let turn_w = |tc: f64, a: u32, b: u32| if opts.optimize == Optimize::Distance && b != a ^ 1 { 0.0 } else { tc };
     let start = snap(g, from, 250.0).into_iter().next().ok_or(RouteError::NoRoadNearStart)?;
     let tsnaps = snap(g, to, TARGET_RADIUS_M);
-    let nearest = tsnaps.first().ok_or(RouteError::NoRoadNearTarget)?.dist;
+    if tsnaps.is_empty() {
+        return Err(RouteError::NoRoadNearTarget);
+    }
     // The destination's own street: given by the caller (the address from search), searched for anywhere within
     // the snapping radius, so a building set back from its street still ends on that street, not on a closer
     // driveway behind it. Without one, the nearest street.
     let wanted = opts.target_street.as_deref().map(street_key).filter(|k| !k.is_empty());
     let on_wanted = |s: &Snap| wanted.as_ref().is_some_and(|k| street_key(g.edge_name(s.edge)) == *k);
     let target_street_found = wanted.as_ref().map(|_| tsnaps.iter().any(|s| on_wanted(s)));
+    // Without the target street, nobody lives on a motorway, a trunk road or a ramp: end on the nearest other road.
+    // A primary road is skipped too when a street was given but not found (a hamlet address, `addr:place`: the farm
+    // lies on the small road, not on the B road passing it). Only when nothing else is near, any road is used.
+    let through = |s: &Snap| {
+        let i = g.info(s.edge);
+        i.link || i.class <= class::TRUNK || (i.class == class::PRIMARY && target_street_found == Some(false))
+    };
+    let tsnaps: Vec<Snap> = if target_street_found == Some(true) || tsnaps.iter().all(|s| through(s)) {
+        tsnaps
+    } else {
+        tsnaps.into_iter().filter(|s| !through(s)).collect()
+    };
+    // A track is the own street only when no road is within 30 m more (allotment paths are often tracks too).
+    let mut tsnaps = tsnaps;
+    if let Some(road) = tsnaps.iter().find(|s| !g.info(s.edge).track) {
+        if road.dist <= tsnaps[0].dist + 30.0 {
+            tsnaps.sort_by_key(|s| g.info(s.edge).track); // stable: still nearest first within roads and tracks
+        }
+    }
+    let nearest = tsnaps[0].dist;
     // Candidates: the own street, plus streets up to 20 m further than the nearest one: the other carriageway of a
     // dual carriageway, or the next street when the requested side cannot be reached on the own street.
     let tsnaps: Vec<Snap> = {
@@ -355,8 +393,18 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         Some(true) => wanted.clone().unwrap(),
         _ => street_key(g.edge_name(tsnaps[0].edge)),
     };
+    // An unnamed own street (farm roads in hamlets) is the nearest edge plus the unnamed edges joining it.
+    let touches = |a: u32, b: u32| {
+        let (af, at) = (g.edge_from(a), g.edge_to(a));
+        [g.edge_from(b), g.edge_to(b)].iter().any(|&n| n == af || n == at)
+    };
     let own_street = |i: usize| {
-        if street.is_empty() { i == 0 } else { street_key(g.edge_name(tsnaps[i].edge)) == street }
+        let e = tsnaps[i].edge;
+        if street.is_empty() {
+            i == 0 || (g.edge_name(e).is_empty() && touches(e, tsnaps[0].edge))
+        } else {
+            street_key(g.edge_name(e)) == street
+        }
     };
 
     let targets = |want: Side, own_only: bool| -> Vec<Target> {
@@ -370,7 +418,11 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 if g.d_speed_kmh(d) == 0 {
                     continue;
                 }
-                let ok = want == Side::Any || s.side_when_driving(dir).map_or(true, |side| side == want);
+                // on a farm track the car is already at the farm: no side demand there (else it may drive the whole
+                // track round to arrive from its far end)
+                let ok = want == Side::Any
+                    || g.info(s.edge).track
+                    || s.side_when_driving(dir).map_or(true, |side| side == want);
                 if !ok {
                     continue;
                 }
@@ -469,9 +521,13 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
             let head = g.d_head(d);
             let base = gc + ms(cost_of(d));
             for &b in g.out(head) {
-                // Driveways (private-style entrances): drive in when the destination may lie inside, never turn around
-                // in one, and come out onto a road only when the route started in it.
-                if g.info(d >> 1).driveway && (b == d ^ 1 || (!g.info(b >> 1).driveway && !started_in_driveway(g, &parent, d))) {
+                // Driveways and tracks: drive in when the destination may lie inside, never turn around in one, and
+                // come out onto a public road only when the route started inside.
+                let (di, bi) = (g.info(d >> 1), g.info(b >> 1));
+                if di.driveway && b == d ^ 1 {
+                    continue;
+                }
+                if di.class == class::SERVICE && bi.class != class::SERVICE && !may_leave_service(g, &parent, d) {
                     continue;
                 }
                 if let Some((tc, _)) = turn_cost(g, d, b, opts, &fix) {
@@ -506,7 +562,6 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
     let Some((tg, best, parent, want)) = found else {
         return Err(if had_targets { RouteError::NoRoute } else { RouteError::NoRoadNearTarget });
     };
-    let side_satisfied = opts.side == Side::Any || want == opts.side;
 
     let (cost, ti, last, single) = best;
     let mut dedges = vec![last];
@@ -527,6 +582,8 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
     let t = &tg[ti];
     let end = tsnaps[t.snap].clone();
     let arrive_side = end.side_when_driving(last & 1);
+    // a track may end on the other side (no side demand there): report it as not satisfied
+    let side_satisfied = opts.side == Side::Any || (want == opts.side && arrive_side.map_or(true, |s| s == opts.side));
     Ok(Path { dedges, start, end, cost_s: cost as f64 / 1000.0, delay_s, arrive_side, side_satisfied, target_street_found })
 }
 
