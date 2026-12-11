@@ -13,4 +13,5 @@ text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text()
 m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|^\[[^\]]+\]: |\Z)", text, re.S | re.M)
 if not m or not m.group(1).strip():
     sys.exit(f"CHANGELOG.md has no entries for [{version}]")
-print(m.group(1).strip())
+# GitHub shows every line break in release notes: join the wrapped lines of an entry or paragraph
+print(re.sub(r"\n[ \t]*(?=[^\s\-#])", " ", m.group(1).strip()))

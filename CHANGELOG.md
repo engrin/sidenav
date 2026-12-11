@@ -23,7 +23,7 @@ voice are still missing.
 - Farms and hamlets are reached over farm tracks.
 - Android app (German): destination search, side picker, route overview with fastest and shortest route, arrival
   time, the list of steps and the route on an offline map.
-- "Lizenzen" screen with SideNav's licence, the OpenStreetMap credit and the licences of all bundled libraries.
+- "Lizenzen" (licences) screen with SideNav's licence, the OpenStreetMap credit and the licences of all bundled libraries.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
