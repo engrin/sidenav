@@ -78,6 +78,11 @@ pub struct Step {
     pub bearing_before: f64,
     pub bearing_after: f64,
     pub text: String,
+    /// German phrase to speak, lower case, without timing ("links abbiegen auf die Plinganserstraße, B elf"); the
+    /// app puts "In 300 Metern" or "Jetzt" in front. Empty for the arrival. See [`crate::speech`].
+    pub say: String,
+    /// The same without the road, for "Danach …" ("links abbiegen").
+    pub say_short: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -164,7 +169,7 @@ fn piece(g: &Graph, d: u32, from: Option<(usize, P)>, to: Option<(usize, P)>) ->
 }
 
 /// Marks a road label as "leading to" rather than "on".
-const TOWARD: &str = "\u{2192} ";
+pub(crate) const TOWARD: &str = "\u{2192} ";
 
 /// Label for driving into path index `i`: its own name, or for an unnamed ramp the road it leads to.
 fn label_at(g: &Graph, path: &[u32], i: usize) -> String {
@@ -290,7 +295,20 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
     let mut steps: Vec<Step> = Vec::new();
     let mk = |kind, m, road: String, exit, loc, at, bb, ba, side| {
         let t = text(kind, m, &road, exit, side, ba, lang);
-        Step { kind, modifier: m, road, exit, location: loc, at_m: at, distance_m: 0.0, bearing_before: bb, bearing_after: ba, text: t }
+        Step {
+            kind,
+            modifier: m,
+            road,
+            exit,
+            location: loc,
+            at_m: at,
+            distance_m: 0.0,
+            bearing_before: bb,
+            bearing_after: ba,
+            text: t,
+            say: String::new(),
+            say_short: String::new(),
+        }
     };
     steps.push(mk(Kind::Depart, None, label_at(g, &path.dedges, 0), None, path.start.point, 0.0, 0.0, first_bearing, None));
 
@@ -385,6 +403,12 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
     for i in 0..steps.len() - 1 {
         steps[i].distance_m = (steps[i + 1].at_m - steps[i].at_m).max(0.0);
     }
+    // speech is German only (the app is German); after merging, so joined steps are spoken as one
+    if lang == Lang::De {
+        for s in &mut steps {
+            (s.say, s.say_short) = crate::speech::phrase(s.kind, s.modifier, &s.road, s.exit, compass(s.bearing_after, lang));
+        }
+    }
     Route {
         distance_m,
         duration_s,
@@ -413,6 +437,8 @@ mod tests {
             bearing_before: bb,
             bearing_after: ba,
             text: String::new(),
+            say: String::new(),
+            say_short: String::new(),
         }
     }
 
