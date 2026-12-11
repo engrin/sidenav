@@ -62,7 +62,12 @@ jobs:
           nproc; free -h; df -h .
           (cd router && cargo build --release --locked)
           command -v tachyon || cargo install --locked --git https://github.com/marselnenaj/tachyon --rev "$TACHYON_REV"
-          (cd basemaps/tiles && mvn -q clean package -DskipTests)
+          # Maven Central sometimes answers 429 (rate limit) on shared runners: retry with a pause
+          for i in 1 2 3; do
+            (cd basemaps/tiles && mvn -q clean package -DskipTests) && break
+            [ "$i" = 3 ] && exit 1
+            echo "Maven failed, retrying in $((i * 60)) s"; sleep $((i * 60))
+          done
 
       - name: OSM extract
         id: pbf
@@ -145,6 +150,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ! ls regions/*.json >/dev/null 2>&1; then echo "no region was built: catalog unchanged"; exit 0; fi
           snr=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);/\1/p' router/src/format.rs)
           tag="maps-snr$snr"
           gh release download "$tag" -p catalog.json -O old.json 2>/dev/null || echo '{"regions":[]}' > old.json
