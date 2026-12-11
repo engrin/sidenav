@@ -68,7 +68,7 @@ jobs:
           SIDENAV_KEYSTORE_PASSWORD: ${{ secrets.SIDENAV_KEYSTORE_PASSWORD }}
           SIDENAV_KEY_ALIAS: ${{ secrets.SIDENAV_KEY_ALIAS }}
         run: |
-          ./gradlew testReleaseUnitTest assembleRelease
+          ./gradlew testDebugUnitTest assembleRelease
           apk="$RUNNER_TEMP/sidenav-$SIDENAV_VERSION_NAME.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
           "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs "$apk" | grep 'SHA-256'
