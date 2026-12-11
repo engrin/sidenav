@@ -13,17 +13,31 @@ android {
         applicationId = "net.sidenav.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        // CI sets these from the run number and the tag, so each build installs over the previous one
+        versionCode = providers.environmentVariable("SIDENAV_VERSION_CODE").orNull?.toInt() ?: 1
+        versionName = providers.environmentVariable("SIDENAV_VERSION_NAME").orNull ?: "0.1"
         // phones only; add x86_64 here (and in cargoBuild) for an emulator
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    // One release key for local and CI builds (an APK only installs over one with the same signature).
+    // From the environment: .env locally, repository secrets in CI. Without it, release falls back to the debug key.
+    val keystore = providers.environmentVariable("SIDENAV_KEYSTORE").orNull
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = providers.environmentVariable("SIDENAV_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("SIDENAV_KEY_ALIAS").get()
+                keyPassword = storePassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // sideloaded, not published: the debug key is enough for now
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
 
