@@ -2,11 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Offline by design: no INTERNET permission. Maps, routing, search and voice all run on the phone. -->
+    <!-- Routing, search, the map and voice run on the phone. The internet is used only to download region maps
+         (Karten screen); MapLibre stays offline (MapLibre.setConnected(false)). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- MapLibre asks for these; removed so the app cannot go online. ACCESS_NETWORK_STATE stays: MapLibre reads it. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- MapLibre asks for this one; not needed. ACCESS_NETWORK_STATE stays: MapLibre reads it. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
 
     <application
