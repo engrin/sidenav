@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SideNav – offline navigation that knows the side of the street</title>
+<meta name="description" content="Offline car navigation for Android that brings you to the right side of the street.">
+<style>
+  :root { --bg: #0b0e13; --surface: #141a22; --border: #2c3643; --text: #eef2f6; --muted: #a3aebb;
+          --route: #3da5ff; --side: #ffb020; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.55;
+         font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 12px; letter-spacing: -0.5px; }
+  h2 { font-size: 24px; margin: 48px 0 12px; }
+  .lead { font-size: 21px; color: var(--muted); margin: 0 0 28px; }
+  .side { color: var(--side); font-weight: 700; }
+  a { color: var(--route); }
+  .button { display: inline-block; background: var(--route); color: #06121f; font-weight: 700; text-decoration: none;
+            padding: 14px 22px; border-radius: 14px; margin: 4px 0 8px; }
+  .muted { color: var(--muted); font-size: 15px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  code { background: var(--surface); padding: 2px 6px; border-radius: 6px; font-size: 14px; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<main>
+  <h1>SideNav</h1>
+  <p class="lead">Offline car navigation for Android that brings you to the
+    <span class="side">right side of the street</span>.</p>
+
+  <div class="grid">
+    <div class="card"><h3>Arrive on the right side</h3><p>Choose right, left or either: the route approaches the
+      destination from the matching direction, so you don't cross oncoming traffic.</p></div>
+    <div class="card"><h3>Fully offline</h3><p>Search, routing and the map run on the phone. The internet is only
+      used to download maps.</p></div>
+    <div class="card"><h3>Realistic times</h3><p>Stop signs, give-way rules and traffic lights count towards the
+      route and the arrival time.</p></div>
+    <div class="card"><h3>Your own corrections</h3><p>Fix what the map gets wrong, for example a missing stop sign;
+      corrections survive map updates.</p></div>
+  </div>
+
+  <h2>Download the app</h2>
+  {{APP}}
+  <p class="muted">Android 8 or newer, 64-bit ARM phones. The app's interface is German. Early development:
+    search and the route overview work; turn-by-turn guidance and voice are coming.</p>
+
+  <h2>Maps</h2>
+  <p>The app downloads maps itself (Karten → Herunterladen). The files are listed here for manual installation:
+    copy them, named <code>&lt;region&gt;.snr</code>, <code>.idx</code> and <code>.pmtiles</code>, to
+    <code>Android/data/net.sidenav.app/files/</code> on the phone.</p>
+  {{MAPS}}
+
+  <footer class="muted">
+    <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, available under
+      the Open Database License (ODbL). Map tiles built with the
+      <a href="https://github.com/protomaps/basemaps">Protomaps basemap</a> profile for Planetiler.</p>
+    <p>SideNav is free software under the GNU Affero General Public License 3.0 (AGPL-3.0-only).
+      Source code: <a href="{{REPO}}">{{REPO}}</a></p>
+  </footer>
+</main>
+</body>
+</html>
