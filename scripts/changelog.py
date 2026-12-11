@@ -8,10 +8,15 @@ import re
 import subprocess
 import sys
 
-GROUPS = [  # (prefixes, heading); the rest goes under "Sonstiges"
+GROUPS = [  # (prefixes, heading), in this order; commits without a known prefix go under "Sonstiges"
     (("feat",), "Neue Funktionen"),
     (("fix",), "Fehlerbehebungen"),
     (("perf",), "Performance"),
+    (("refactor",), "Umbau"),
+    (("docs",), "Dokumentation"),
+    (("test",), "Tests"),
+    (("ci", "build"), "Build und CI"),
+    (("chore", "style"), "Wartung"),
 ]
 OTHER = "Sonstiges"
 COMMIT = re.compile(r"^(\w+)(?:\([^)]*\))?(!)?:\s*(.+)$")
@@ -44,10 +49,7 @@ def main():
     for heading, items in groups.items():
         if not items:
             continue
-        if heading == OTHER:
-            out.append(f"<details><summary>{OTHER} ({len(items)})</summary>\n\n" + "\n".join(items) + "\n\n</details>")
-        else:
-            out.append(f"### {heading}\n\n" + "\n".join(items))
+        out.append(f"### {heading}\n\n" + "\n".join(items))
     if repo:
         url = f"https://github.com/{repo}/compare/{prev}...{tag}" if prev else f"https://github.com/{repo}/commits/{tag}"
         out.append(f"**Alle Änderungen**: {url}")
