@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2] - 2026-12-11
+
 ### Added
 
 - App icon: a navigation arrow, half blue (the route) and half amber (the destination side), with a version
@@ -40,5 +42,6 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.1...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.2...HEAD
+[0.2]: https://github.com/engrin/sidenav/compare/v0.1...v0.2
 [0.1]: https://github.com/engrin/sidenav/releases/tag/v0.1
