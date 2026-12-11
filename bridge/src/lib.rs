@@ -1,0 +1,229 @@
+//! SideNav's Android layer. The app talks to router and search through four JNI calls (open, search, route, close)
+//! that exchange JSON strings, so new route options or result fields need no new JNI signatures.
+//!
+//! All logic is in [`Engine`], plain Rust that the tests run on the host; the `Java_*` functions only convert
+//! arguments, catch panics and turn errors into Java exceptions. The Kotlin side is `app.sidenav.core.Native`.
+
+use jni::objects::{JClass, JString};
+use jni::sys::{jdouble, jint, jlong, jstring};
+use jni::JNIEnv;
+use serde_json::{json, Value};
+use sidenav_router::corrections::{self, Correction};
+use sidenav_router::route::RouteError;
+use sidenav_router::{plan, Graph, Lang, Optimize, Options, Side, P};
+use sidenav_search::{Index, Kind, Place};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+
+/// One region's routing file and search index, open for the life of the app.
+pub struct Engine {
+    graph: Graph,
+    index: Index,
+    corrections: Vec<Correction>,
+}
+
+// The app calls search and route from different threads at once.
+const _: () = {
+    const fn sync<T: Sync + Send>() {}
+    sync::<Engine>();
+};
+
+impl Engine {
+    /// Opens `.snr` and `.idx`; `corrections` is the user's TOML file, ignored when it does not exist.
+    pub fn open(snr: &Path, idx: &Path, corrections: Option<&Path>) -> Result<Engine, String> {
+        let graph = Graph::open(snr).map_err(|e| format!("{}: {e}", snr.display()))?;
+        let index = Index::open(idx).map_err(|e| format!("{}: {e}", idx.display()))?;
+        let corrections = match corrections.filter(|p| p.exists()) {
+            Some(p) => {
+                let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+                corrections::parse(&text).map_err(|e| format!("{}: {e}", p.display()))?
+            }
+            None => Vec::new(),
+        };
+        Ok(Engine { graph, index, corrections })
+    }
+
+    /// Search as the user types: a JSON array of places, nearest to `near` first when given.
+    pub fn search(&self, text: &str, near: Option<(f64, f64)>, limit: usize) -> String {
+        let places: Vec<Value> = self.index.search(text, near, limit, "de").iter().map(place_json).collect();
+        Value::Array(places).to_string()
+    }
+
+    /// What lies at a point (a tap on the map): a JSON array of places, nearest first.
+    pub fn reverse(&self, lat: f64, lon: f64, limit: usize) -> String {
+        let places: Vec<Value> = self.index.reverse(lat, lon, limit, "de").iter().map(place_json).collect();
+        Value::Array(places).to_string()
+    }
+
+    /// A route from a JSON request:
+    /// `{"from":[lat,lon], "to":[lat,lon], "side":"right|left|any", "target_street":"…"|null,
+    ///   "optimize":"time|distance", "heading":deg|null}`.
+    /// Answers `{"ok":true,"route":{…}}` (fields of `sidenav_router::Route`, instructions in German) or
+    /// `{"ok":false,"error":"no_road_near_start|no_road_near_target|no_route|bad_request","message":"…"}`.
+    pub fn route(&self, request: &str) -> String {
+        match self.route_value(request) {
+            Ok(v) => v,
+            Err((code, msg)) => json!({"ok": false, "error": code, "message": msg}),
+        }
+        .to_string()
+    }
+
+    fn route_value(&self, request: &str) -> Result<Value, (&'static str, String)> {
+        let bad = |m: String| ("bad_request", m);
+        let r: Value = serde_json::from_str(request).map_err(|e| bad(e.to_string()))?;
+        let point = |k: &str| -> Result<P, (&'static str, String)> {
+            let a = r[k].as_array().filter(|a| a.len() == 2).ok_or_else(|| bad(format!("{k}: [lat, lon] expected")))?;
+            match (a[0].as_f64(), a[1].as_f64()) {
+                (Some(lat), Some(lon)) => Ok(P::new(lat, lon)),
+                _ => Err(bad(format!("{k}: numbers expected"))),
+            }
+        };
+        let (from, to) = (point("from")?, point("to")?);
+        let side: Side = r["side"].as_str().unwrap_or("any").parse().map_err(bad)?;
+        let optimize: Optimize = r["optimize"].as_str().unwrap_or("time").parse().map_err(bad)?;
+        let opts = Options {
+            side,
+            optimize,
+            target_street: r["target_street"].as_str().map(str::to_string),
+            start_heading: r["heading"].as_f64(),
+            corrections: self.corrections.clone(),
+            ..Options::default()
+        };
+        match plan(&self.graph, from, to, &opts, Lang::De) {
+            Ok(route) => Ok(json!({"ok": true, "route": route})),
+            Err(e) => Err((
+                match e {
+                    RouteError::NoRoadNearStart => "no_road_near_start",
+                    RouteError::NoRoadNearTarget => "no_road_near_target",
+                    RouteError::NoRoute => "no_route",
+                },
+                e.to_string(),
+            )),
+        }
+    }
+}
+
+fn place_json(p: &Place) -> Value {
+    let kind = match p.kind {
+        Kind::Address => "address",
+        Kind::Street => "street",
+        Kind::Locality => "locality",
+        Kind::Poi => "poi",
+    };
+    json!({
+        "kind": kind,
+        "label": p.label(),
+        "lat": p.lat,
+        "lon": p.lon,
+        "name": p.name,
+        "street": p.street,
+        "housenumber": p.housenumber,
+        "postcode": p.postcode,
+        "city": p.city,
+        "osm_tag": p.osm_tag,
+        // what to pass to route() as target_street
+        "target_street": p.destination().target_street,
+    })
+}
+
+// ---------------------------------------------------------------- JNI
+
+fn throw(env: &mut JNIEnv, msg: &str) {
+    let _ = env.throw_new("java/io/IOException", msg);
+}
+
+fn string(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    env.get_string(s).ok().map(Into::into)
+}
+
+/// Runs `f` and returns its string to Java; panics and errors become an IOException and null.
+fn answer(env: &mut JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, String>) -> jstring {
+    let r = catch_unwind(AssertUnwindSafe(|| f(env))).unwrap_or_else(|_| Err("internal error (panic)".into()));
+    match r.and_then(|s| env.new_string(s).map_err(|e| e.to_string())) {
+        Ok(s) => s.into_raw(),
+        Err(m) => {
+            throw(env, &m);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `h` must be 0 or a handle from `open` that was not closed.
+unsafe fn engine<'a>(h: jlong) -> Result<&'a Engine, String> {
+    (h as *const Engine).as_ref().ok_or_else(|| "engine is closed".to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_sidenav_core_Native_open(
+    mut env: JNIEnv,
+    _: JClass,
+    snr: JString,
+    idx: JString,
+    corrections: JString,
+) -> jlong {
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let snr = string(&mut env, &snr).ok_or("snr path is null")?;
+        let idx = string(&mut env, &idx).ok_or("idx path is null")?;
+        let corr = string(&mut env, &corrections);
+        Engine::open(Path::new(&snr), Path::new(&idx), corr.as_deref().map(Path::new))
+    }))
+    .unwrap_or_else(|_| Err("internal error (panic)".into()));
+    match r {
+        Ok(e) => Box::into_raw(Box::new(e)) as jlong,
+        Err(m) => {
+            throw(&mut env, &m);
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_sidenav_core_Native_search(
+    mut env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    text: JString,
+    lat: jdouble,
+    lon: jdouble,
+    limit: jint,
+) -> jstring {
+    answer(&mut env, |env| {
+        let e = unsafe { engine(h) }?;
+        let text = string(env, &text).unwrap_or_default();
+        let near = (lat.is_finite() && lon.is_finite()).then_some((lat, lon));
+        Ok(e.search(&text, near, limit.max(1) as usize))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_sidenav_core_Native_reverse(
+    mut env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    lat: jdouble,
+    lon: jdouble,
+    limit: jint,
+) -> jstring {
+    answer(&mut env, |_| Ok(unsafe { engine(h) }?.reverse(lat, lon, limit.max(1) as usize)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_sidenav_core_Native_route(mut env: JNIEnv, _: JClass, h: jlong, request: JString) -> jstring {
+    answer(&mut env, |env| {
+        let e = unsafe { engine(h) }?;
+        let req = string(env, &request).ok_or("request is null")?;
+        Ok(e.route(&req))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_sidenav_core_Native_close(_: JNIEnv, _: JClass, h: jlong) {
+    if h != 0 {
+        // Safety: the Kotlin side hands over each handle from open() once and never uses it again.
+        drop(unsafe { Box::from_raw(h as *mut Engine) });
+    }
+}

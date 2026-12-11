@@ -1,0 +1,52 @@
+//! The bridge on real data: Oberbayern `.snr` and `.idx`; skipped when they are missing.
+
+use serde_json::Value;
+use sidenav_bridge::Engine;
+use std::path::PathBuf;
+
+fn engine() -> Option<Engine> {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data");
+    let (snr, idx) = (data.join("oberbayern.snr"), data.join("oberbayern.idx"));
+    if !snr.exists() || !idx.exists() {
+        eprintln!("skipping: Oberbayern data not found");
+        return None;
+    }
+    Some(Engine::open(&snr, &idx, Some(&data.join("corrections.toml"))).unwrap())
+}
+
+#[test]
+fn search_then_route_to_the_requested_side() {
+    let Some(e) = engine() else { return };
+    let places: Value = serde_json::from_str(&e.search("Plinganserstr 134 München", Some((48.10, 11.54)), 5)).unwrap();
+    let p = &places[0];
+    assert_eq!(p["kind"], "address");
+    assert_eq!(p["target_street"], "Plinganserstraße");
+
+    let req = serde_json::json!({
+        "from": [48.0778362, 10.9259571], "to": [p["lat"], p["lon"]],
+        "side": "right", "target_street": p["target_street"], "optimize": "time",
+    });
+    let r: Value = serde_json::from_str(&e.route(&req.to_string())).unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["route"]["arrive_side"], "right");
+    let last = r["route"]["steps"].as_array().unwrap().last().unwrap();
+    assert!(last["text"].as_str().unwrap().contains("rechts"), "{last}");
+}
+
+#[test]
+fn errors_come_back_as_codes() {
+    let Some(e) = engine() else { return };
+    let r: Value = serde_json::from_str(&e.route(r#"{"from":[48.1,11.5]}"#)).unwrap();
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["error"], "bad_request");
+    // middle of the Ammersee: no road within reach
+    let r: Value = serde_json::from_str(&e.route(r#"{"from":[48.1,11.5],"to":[48.0,11.12]}"#)).unwrap();
+    assert_eq!(r["error"], "no_road_near_target", "{r}");
+}
+
+#[test]
+fn reverse_finds_the_address() {
+    let Some(e) = engine() else { return };
+    let places: Value = serde_json::from_str(&e.reverse(48.1028, 11.54045, 3)).unwrap();
+    assert!(places.as_array().unwrap().iter().any(|p| p["street"] == "Plinganserstraße"), "{places}");
+}
