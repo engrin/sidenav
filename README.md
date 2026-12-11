@@ -30,7 +30,7 @@ Base image: **Ubuntu 24.04 (x86_64)**. You need:
 | `cargo-ndk` | latest | cross-compiling Rust with the Android NDK |
 | JDK | 21 | Gradle / Android build, Planetiler (map tiles) |
 | Android SDK command-line tools | latest | `sdkmanager` |
-| Android SDK packages | `platform-tools`, `platforms;android-36`, `build-tools;36.1.0`, `ndk;31.0.16996043` | building the APK |
+| Android SDK packages | `platform-tools`, `platforms;android-36`, `build-tools;36.1.0`, `ndk;30.0.16248370` | building the APK |
 | clang, build-essential, pkg-config | distro | native builds |
 | git, curl, unzip, zstd, ripgrep, python3 | distro | downloads, tachyon dumps (`.zst`), tooling |
 
