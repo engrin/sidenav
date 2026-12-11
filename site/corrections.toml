@@ -1,0 +1,8 @@
+# SideNav map corrections: local knowledge that OpenStreetMap lacks. Loaded in the app under "Menü" → "Korrekturen".
+# Format: see README.md ("Your own corrections").
+
+[[correction]]                    # Penzing: stop sign at the end of Magnus-Hackl-Straße, before Sankt-Martin-Platz
+kind    = "stop"
+at      = [48.07578, 10.92752]    # stop line, visible in the Bavarian DOP40 aerial photo
+heading = 180                     # southbound traffic
+note    = "not in OSM yet; candidate for highway=stop"
