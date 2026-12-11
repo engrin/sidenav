@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- "Karten" (maps) screen: download a region (routing, search and map) inside the app, with progress, checksum
+  verification, updates and deletion. Downloads continue when the app is closed.
+- Public page with the app, the maps and a map list the app reads: https://engrin.github.io/sidenav/
+
+### Changed
+
+- The app now has the internet permission, used only to download maps. Search, routing and the map still run
+  offline.
+
 ## [0.1] - 2026-12-11
 
 First build of the app for testing on the phone. Search and the route overview work; turn-by-turn guidance and

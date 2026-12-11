@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sidenav.app.ui.LicencesScreen
+import net.sidenav.app.ui.MapsScreen
 import net.sidenav.app.ui.MessageScreen
 import net.sidenav.app.ui.MissingDataScreen
 import net.sidenav.app.ui.RouteScreen
@@ -28,6 +29,7 @@ import net.sidenav.app.ui.SideNavTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
+    private val maps: MapsViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,7 +37,11 @@ class MainActivity : ComponentActivity() {
             SideNavTheme {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val s by vm.state.collectAsStateWithLifecycle()
-                    var licences by rememberSaveable { mutableStateOf(false) }
+                    val m by maps.state.collectAsStateWithLifecycle()
+                    // screens on top of the main flow: "licences" or "maps"
+                    var overlay by rememberSaveable { mutableStateOf<String?>(null) }
+                    // a region was installed or deleted: reopen the data
+                    LaunchedEffect(m.changes) { if (m.changes > 0) vm.loadRegion() }
                     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                         if (granted) vm.startLocation()
                     }
@@ -47,17 +53,23 @@ class MainActivity : ComponentActivity() {
                             permission.launch(p)
                         }
                     }
-                    if (licences) {
-                        LicencesScreen { licences = false }
-                        return@Surface
+                    when (overlay) {
+                        "licences" -> {
+                            LicencesScreen { overlay = null }
+                            return@Surface
+                        }
+                        "maps" -> {
+                            MapsScreen(m, maps::refresh, maps::download, maps::cancel, maps::delete) { overlay = null }
+                            return@Surface
+                        }
                     }
                     when (val d = s.data) {
                         Data.Loading -> MessageScreen("SideNav", "Kartendaten werden geöffnet …")
-                        is Data.Missing -> MissingDataScreen(d.dir.path, vm::loadRegion)
+                        is Data.Missing -> MissingDataScreen(d.dir.path, { overlay = "maps" }, vm::loadRegion)
                         is Data.Failed -> MessageScreen("Kartendaten defekt", d.message)
                         is Data.Ready ->
                             if (s.routes.isEmpty()) {
-                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan) { licences = true }
+                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan, { overlay = "maps" }) { overlay = "licences" }
                             } else {
                                 RouteScreen(s, d.region, vm::optimize, vm::back)
                             }

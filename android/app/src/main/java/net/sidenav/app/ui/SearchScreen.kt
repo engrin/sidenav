@@ -47,11 +47,13 @@ fun SearchScreen(
     onChoose: (Place) -> Unit,
     onSide: (Side) -> Unit,
     onPlan: () -> Unit,
+    onMaps: () -> Unit,
     onLicences: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Wohin?", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onMaps) { Text("Karten", fontSize = 14.sp, color = C.muted) }
             TextButton(onClick = onLicences) { Text("Lizenzen", fontSize = 14.sp, color = C.muted) }
         }
         OutlinedTextField(
@@ -136,18 +138,19 @@ fun SidePicker(side: Side, onSide: (Side) -> Unit) {
     }
 }
 
-/** No region on the phone yet: say where the files go. */
+/** No region on the phone yet: download one, or copy the files by hand. */
 @Composable
-fun MissingDataScreen(dir: String, onRetry: () -> Unit) {
+fun MissingDataScreen(dir: String, onMaps: () -> Unit, onRetry: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Kartendaten fehlen", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text("Kopieren Sie die Dateien einer Region in diesen Ordner (USB oder adb):", fontSize = 16.sp)
-        Text(dir, fontSize = 14.sp, color = C.route)
-        Text("oberbayern.snr – Routen\noberbayern.idx – Suche\noberbayern.pmtiles – Karte (optional)\ncorrections.toml – eigene Korrekturen (optional)", fontSize = 15.sp, color = C.muted)
-        Text("adb push data/oberbayern.snr data/oberbayern.idx $dir/", fontSize = 13.sp, color = C.muted)
-        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("Erneut suchen", fontSize = 17.sp)
+        Text("Keine Karte installiert", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Laden Sie eine Region herunter: sie enthält Routen, Suche und Karte.", fontSize = 16.sp)
+        Button(onClick = onMaps, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp)) {
+            Text("Karte herunterladen", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
+        Text("Oder die Dateien von Hand (USB oder adb) in diesen Ordner kopieren:", fontSize = 15.sp, color = C.muted)
+        Text(dir, fontSize = 14.sp, color = C.route)
+        Text("<region>.snr, .idx, .pmtiles · corrections.toml (optional)", fontSize = 14.sp, color = C.muted)
+        TextButton(onClick = onRetry) { Text("Erneut suchen", fontSize = 16.sp) }
     }
 }
 

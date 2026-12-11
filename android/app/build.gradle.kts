@@ -16,6 +16,10 @@ android {
         // CI sets these from the run number and the tag, so each build installs over the previous one
         versionCode = providers.environmentVariable("SIDENAV_VERSION_CODE").orNull?.toInt() ?: 1
         versionName = providers.environmentVariable("SIDENAV_VERSION_NAME").orNull ?: "0.1"
+        // map catalog for the .snr format this app reads (router/src/format.rs VERSION), published by the Site workflow
+        val snr = Regex("""pub const VERSION: u32 = (\d+);""")
+            .find(rootDir.parentFile.resolve("router/src/format.rs").readText())!!.groupValues[1]
+        buildConfigField("String", "MAPS_CATALOG", "\"https://engrin.github.io/sidenav/maps/snr$snr.json\"")
         // phones only; add x86_64 here (and in cargoBuild) for an emulator
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -41,7 +45,10 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

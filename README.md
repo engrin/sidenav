@@ -54,7 +54,11 @@ export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-
 
 ## Getting map data
 
-Extracts come from Geofabrik. Use a small region for development and the full country for real use:
+**For the app:** the app downloads ready-built regions itself (Karten screen). They are built monthly by the
+`Maps` workflow and listed on the public page, https://engrin.github.io/sidenav/, together with the latest APK.
+The page and the map list the app reads (`maps/snr<N>.json`) are published by the `Site` workflow.
+
+**For development:** extracts come from Geofabrik. Use a small region for development and the full country for real use:
 
 ```sh
 mkdir -p data
