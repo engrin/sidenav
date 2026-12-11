@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- App icon: a navigation arrow, half blue (the route) and half amber (the destination side), with a version
+  for Android's themed icons.
 - "Karten" (maps) screen: download a region (routing, search and map) inside the app, with progress, checksum
   verification, updates and deletion. Downloads continue when the app is closed.
 - Public page with the app, the maps and a map list the app reads: https://engrin.github.io/sidenav/

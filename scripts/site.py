@@ -63,6 +63,9 @@ def main():
     for key, value in {"{{APP}}": app_html, "{{MAPS}}": maps_html, "{{REPO}}": repo_url}.items():
         page = page.replace(key, value)
     (out / "index.html").write_text(page)
+    for f in (ROOT / "site").iterdir():  # the other files of the page (icon)
+        if f.name != "index.html":
+            shutil.copy(f, out / f.name)
     print(f"{out}/index.html: app {app.get('tagName', '-')}, {len(current['regions'])} region(s), "
           f"catalogs {sorted(catalogs)}")
 
