@@ -10,7 +10,7 @@ CMDLINE_TOOLS_ZIP="commandlinetools-linux-17093898_latest.zip"
 ANDROID_PLATFORM="platforms;android-36"
 ANDROID_BUILD_TOOLS="build-tools;36.1.0"
 # keep in step with ndkVersion in android/app/build.gradle.kts
-ANDROID_NDK="ndk;31.0.16996043"
+ANDROID_NDK="ndk;30.0.16248370"
 RUST_ANDROID_TARGETS="aarch64-linux-android x86_64-linux-android armv7-linux-androideabi"
 
 echo "== apt packages"
@@ -26,7 +26,12 @@ if ! command -v cargo >/dev/null; then
   source "$HOME/.cargo/env"
 fi
 rustup target add $RUST_ANDROID_TARGETS
-command -v cargo-ndk >/dev/null || cargo install cargo-ndk
+# prebuilt release binary, no build from source
+CARGO_NDK_VERSION="v4.1.2"
+if ! command -v cargo-ndk >/dev/null; then
+  curl -sSL "https://github.com/bbqsrc/cargo-ndk/releases/download/$CARGO_NDK_VERSION/cargo-ndk-x86_64-unknown-linux-gnu-$CARGO_NDK_VERSION.tgz" \
+    | tar xz --strip-components=1 -C "$(dirname "$(command -v cargo)")"
+fi
 
 echo "== Android SDK in $ANDROID_HOME"
 if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -38,9 +43,14 @@ if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
   rm -rf "$tmp"
 fi
 SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+# newer command-line tools no longer need this (yes then ends with SIGPIPE); older ones do
+yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
 "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
   "platform-tools" "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK"
+
+# the new SDK tool exits 0 even when a package does not exist (e.g. a preview-only NDK)
+test -d "$ANDROID_HOME/ndk/${ANDROID_NDK#ndk;}" || { echo "NDK ${ANDROID_NDK#ndk;} missing: pick a stable one" >&2; exit 1; }
+test -d "$ANDROID_HOME/platforms/${ANDROID_PLATFORM#platforms;}" || { echo "$ANDROID_PLATFORM missing" >&2; exit 1; }
 
 echo "== environment (add to your shell profile)"
 cat <<EOF

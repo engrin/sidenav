@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "net.sidenav.app"
     compileSdk = 36
-    ndkVersion = "31.0.16996043"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "net.sidenav.app"
