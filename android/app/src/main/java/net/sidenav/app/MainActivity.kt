@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.sidenav.app.ui.CorrectionsScreen
 import net.sidenav.app.ui.LicencesScreen
 import net.sidenav.app.ui.MapsScreen
 import net.sidenav.app.ui.MessageScreen
@@ -38,7 +39,8 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val s by vm.state.collectAsStateWithLifecycle()
                     val m by maps.state.collectAsStateWithLifecycle()
-                    // screens on top of the main flow: "licences" or "maps"
+                    val c by vm.corrections.collectAsStateWithLifecycle()
+                    // screens on top of the main flow: "licences", "maps" or "corrections"
                     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
                     // a region was installed or deleted: reopen the data
                     LaunchedEffect(m.changes) { if (m.changes > 0) vm.loadRegion() }
@@ -58,6 +60,14 @@ class MainActivity : ComponentActivity() {
                             LicencesScreen { overlay = null }
                             return@Surface
                         }
+                        "corrections" -> {
+                            CorrectionsScreen(
+                                c, vm::openCorrections, vm::correctionsUrl, vm::loadCorrections, vm::editCorrections,
+                                { vm.addCorrection(s.start?.point ?: s.position) }, vm::saveCorrections,
+                                vm::discardCorrections,
+                            ) { overlay = null }
+                            return@Surface
+                        }
                         "maps" -> {
                             MapsScreen(m, maps::refresh, maps::download, maps::cancel, maps::delete) { overlay = null }
                             return@Surface
@@ -69,7 +79,7 @@ class MainActivity : ComponentActivity() {
                         is Data.Failed -> MessageScreen("Kartendaten defekt", d.message)
                         is Data.Ready ->
                             if (s.routes.isEmpty()) {
-                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps, { overlay = "maps" }) { overlay = "licences" }
+                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps) { overlay = it }
                             } else {
                                 RouteScreen(s, d.region, vm::optimize, vm::back)
                             }

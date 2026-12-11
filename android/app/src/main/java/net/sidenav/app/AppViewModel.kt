@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sidenav.app.core.Corrections
+import net.sidenav.app.core.CorrectionsCheck
 import net.sidenav.app.core.Engine
 import net.sidenav.app.core.LatLon
 import net.sidenav.app.core.Optimize
@@ -58,11 +60,29 @@ data class UiState(
     val routing: Boolean = false,
 )
 
+/** Korrekturen screen: the file being edited, its check against the region, and loading it from a web address. */
+data class CorrectionsUi(
+    val text: String = "",
+    /** The text as saved on the phone; [text] differs while there are unsaved edits. */
+    val saved: String = "",
+    val url: String = "",
+    val loadedAt: Long = 0,
+    val check: CorrectionsCheck? = null,
+    val busy: Boolean = false,
+    /** Result of the last load or save, for the user. */
+    val message: String? = null,
+    val failed: Boolean = false,
+)
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
+    private val _corrections = MutableStateFlow(CorrectionsUi())
+    val corrections: StateFlow<CorrectionsUi> = _corrections
+    private val store = Corrections(app, File(dataDir(app), "corrections.toml"))
     private var engine: Engine? = null
     private var searchJob: Job? = null
+    private var checkJob: Job? = null
 
     init {
         loadRegion()
@@ -145,6 +165,107 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun back() = _state.update { it.copy(routes = emptyMap()) }
+
+    // ---- corrections (corrections.toml): load from a web address or edit on the phone
+
+    /** Reads the saved file when the Korrekturen screen opens. */
+    fun openCorrections() {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) { store.read() }
+            _corrections.value = CorrectionsUi(text = text, saved = text, url = store.url, loadedAt = store.loadedAt)
+            checkCorrections(text)
+        }
+    }
+
+    fun editCorrections(text: String) {
+        _corrections.update { it.copy(text = text, message = null) }
+        checkJob?.cancel()
+        checkJob = viewModelScope.launch {
+            delay(400) // typing
+            checkCorrections(text)
+        }
+    }
+
+    fun correctionsUrl(url: String) = _corrections.update { it.copy(url = url, message = null) }
+
+    /** Appends an entry to fill in, at [at] (the start or GPS position) when known. */
+    fun addCorrection(at: LatLon?) {
+        val t = _corrections.value.text
+        val pos = at?.let { "[%.5f, %.5f]".format(java.util.Locale.ROOT, it.lat, it.lon) } ?: "[48.0, 11.0]"
+        val entry = "[[correction]]\nkind    = \"stop\"\nat      = $pos\nheading = 0\nnote    = \"\"\n"
+        editCorrections(if (t.isBlank()) entry else t.trimEnd() + "\n\n" + entry)
+    }
+
+    /** Saves the edited text and reopens the region with it; refused while it does not parse. */
+    fun saveCorrections() {
+        val text = _corrections.value.text
+        viewModelScope.launch {
+            _corrections.update { it.copy(busy = true) }
+            val check = checkCorrections(text)
+            if (check?.error != null) {
+                _corrections.update { it.copy(busy = false, message = "Nicht gespeichert: Fehler in der Datei", failed = true) }
+                return@launch
+            }
+            val err = withContext(Dispatchers.IO) { runCatching { store.write(text) }.exceptionOrNull() }
+            _corrections.update {
+                if (err != null) it.copy(busy = false, message = err.message ?: err.toString(), failed = true)
+                else it.copy(busy = false, saved = text, message = "Gespeichert, gilt ab der nächsten Route", failed = false)
+            }
+            if (err == null) loadRegion()
+        }
+    }
+
+    fun discardCorrections() = editCorrections(_corrections.value.saved)
+
+    /** Downloads the file from the web address, checks it and replaces the one on the phone. */
+    fun loadCorrections() {
+        val url = _corrections.value.url.trim()
+        if (url.isEmpty()) return
+        viewModelScope.launch {
+            _corrections.update { it.copy(busy = true, message = null) }
+            val text = withContext(Dispatchers.IO) { runCatching { Corrections.fetch(url) } }.getOrElse { e ->
+                _corrections.update { it.copy(busy = false, message = "Laden fehlgeschlagen: ${e.message ?: e}", failed = true) }
+                return@launch
+            }
+            val check = checkCorrections(text)
+            if (check?.error != null) {
+                _corrections.update { it.copy(busy = false, message = "Nicht übernommen: die Datei hat Fehler", failed = true) }
+                return@launch
+            }
+            val err = withContext(Dispatchers.IO) { runCatching { store.write(text) }.exceptionOrNull() }
+            if (err != null) {
+                _corrections.update { it.copy(busy = false, message = err.message ?: err.toString(), failed = true) }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            store.url = url
+            store.loadedAt = now
+            checkJob?.cancel()
+            _corrections.update {
+                it.copy(
+                    text = text, saved = text, url = url, loadedAt = now, check = check, busy = false, failed = false,
+                    message = "Geladen: ${check?.count ?: 0} Korrekturen, gilt ab der nächsten Route",
+                )
+            }
+            loadRegion()
+        }
+    }
+
+    /** Checks [text] against the open region and shows the result; null when no region is open. */
+    private suspend fun checkCorrections(text: String): CorrectionsCheck? {
+        val e = engine ?: return null
+        val check = withContext(Dispatchers.Default) {
+            try {
+                e.checkCorrections(text)
+            } catch (_: IllegalStateException) {
+                null // the region is being reopened
+            } catch (x: Exception) {
+                CorrectionsCheck(x.message ?: x.toString(), 0, emptyList())
+            }
+        } ?: return null
+        _corrections.update { if (it.text == text) it.copy(check = check) else it }
+        return check
+    }
 
     // ---- position: the phone's GPS only (no network location: offline, and no Google services needed)
 

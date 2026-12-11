@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- "Korrekturen" screen (in the new "Menü"): load your map corrections (missing stop signs, give-way signs, lights,
+  delays, closed roads) from a web address, or edit them on the phone. Each entry is checked against the map, and
+  entries that lie on no road are listed. The address starts with the project's shared file, which holds the stop
+  sign in Penzing that OpenStreetMap lacks.
+
+### Changed
+
+- "Karten" and "Lizenzen" moved into "Menü".
+
 ## [0.3] - 2026-12-11
 
 ### Added

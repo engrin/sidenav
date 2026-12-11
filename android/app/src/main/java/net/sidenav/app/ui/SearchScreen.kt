@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,10 +19,16 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -50,14 +57,21 @@ fun SearchScreen(
     onPlan: () -> Unit,
     onEditStart: (Boolean) -> Unit,
     onUseGps: () -> Unit,
-    onMaps: () -> Unit,
-    onLicences: () -> Unit,
+    /** Opens "maps", "corrections" or "licences". */
+    onOpen: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Wohin?", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = onMaps) { Text("Karten", fontSize = 14.sp, color = C.muted) }
-            TextButton(onClick = onLicences) { Text("Lizenzen", fontSize = 14.sp, color = C.muted) }
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                TextButton(onClick = { menu = true }) { Text("Menü ▾", fontSize = 15.sp, color = C.muted) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    listOf("maps" to "Karten", "corrections" to "Korrekturen", "licences" to "Lizenzen").forEach { (id, label) ->
+                        DropdownMenuItem(text = { Text(label, fontSize = 17.sp) }, onClick = { menu = false; onOpen(id) })
+                    }
+                }
+            }
         }
         BackHandler(enabled = s.editingStart) { onEditStart(false) }
         if (s.editingStart) {

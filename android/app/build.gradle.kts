@@ -19,6 +19,7 @@ android {
         // map catalog for the .snr format this app reads (router/src/format.rs VERSION), published by the Site workflow
         val snr = Regex("""pub const VERSION: u32 = (\d+);""")
             .find(rootDir.parentFile.resolve("router/src/format.rs").readText())!!.groupValues[1]
+        buildConfigField("String", "CORRECTIONS_URL", "\"https://engrin.github.io/sidenav/corrections.toml\"")
         buildConfigField("String", "MAPS_CATALOG", "\"https://engrin.github.io/sidenav/maps/snr$snr.json\"")
         // phones only; add x86_64 here (and in cargoBuild) for an emulator
         ndk { abiFilters += listOf("arm64-v8a") }

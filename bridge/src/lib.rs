@@ -1,5 +1,6 @@
-//! SideNav's Android layer. The app talks to router and search through four JNI calls (open, search, route, close)
-//! that exchange JSON strings, so new route options or result fields need no new JNI signatures.
+//! SideNav's Android layer. The app talks to router and search through a few JNI calls (open, search, reverse,
+//! route, checkCorrections, close) that exchange JSON strings, so new route options or result fields need no new
+//! JNI signatures.
 //!
 //! All logic is in [`Engine`], plain Rust that the tests run on the host; the `Java_*` functions only convert
 //! arguments, catch panics and turn errors into Java exceptions. The Kotlin side is `net.sidenav.app.core.Native`.
@@ -8,7 +9,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jdouble, jint, jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
-use sidenav_router::corrections::{self, Correction};
+use sidenav_router::corrections::{self, Correction, Kind as Fix};
 use sidenav_router::route::RouteError;
 use sidenav_router::{plan, Graph, Lang, Optimize, Options, Side, P};
 use sidenav_search::{Index, Kind, Place};
@@ -41,6 +42,34 @@ impl Engine {
             None => Vec::new(),
         };
         Ok(Engine { graph, index, corrections })
+    }
+
+    /// Checks a corrections file (TOML) against this region before it is saved:
+    /// `{"ok":true,"count":n,"unmatched":[{"index":i,"kind":"stop","at":[lat,lon],"note":"…"|null}]}` (entries that
+    /// lie on no road, `index` counted from 1), or `{"ok":false,"message":"…"}` when the text does not parse.
+    pub fn check_corrections(&self, text: &str) -> String {
+        let list = match corrections::parse(text) {
+            Ok(l) => l,
+            Err(m) => return json!({"ok": false, "message": m}).to_string(),
+        };
+        let fix = corrections::resolve(&self.graph, &list);
+        let unmatched: Vec<Value> = fix
+            .unmatched
+            .iter()
+            .map(|&i| {
+                let c = &list[i];
+                let kind = match c.kind {
+                    Fix::Stop => "stop",
+                    Fix::GiveWay => "give_way",
+                    Fix::Signals => "signals",
+                    Fix::None => "none",
+                    Fix::Delay => "delay",
+                    Fix::Avoid => "avoid",
+                };
+                json!({"index": i + 1, "kind": kind, "at": c.at, "note": c.note})
+            })
+            .collect();
+        json!({"ok": true, "count": list.len(), "unmatched": unmatched}).to_string()
     }
 
     /// Search as the user types: a JSON array of places, nearest to `near` first when given.
@@ -217,6 +246,19 @@ pub extern "system" fn Java_net_sidenav_app_core_Native_route(mut env: JNIEnv, _
         let e = unsafe { engine(h) }?;
         let req = string(env, &request).ok_or("request is null")?;
         Ok(e.route(&req))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_net_sidenav_app_core_Native_checkCorrections(
+    mut env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    text: JString,
+) -> jstring {
+    answer(&mut env, |env| {
+        let e = unsafe { engine(h) }?;
+        Ok(e.check_corrections(&string(env, &text).unwrap_or_default()))
     })
 }
 
