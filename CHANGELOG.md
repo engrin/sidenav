@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Choose the start by hand ("Start" → "Ändern"): plan a route from any address, without GPS. "Mein Standort
+  (GPS)" switches back.
+
 ## [0.2] - 2026-12-11
 
 ### Added

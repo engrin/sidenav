@@ -1,5 +1,6 @@
 package net.sidenav.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +48,8 @@ fun SearchScreen(
     onChoose: (Place) -> Unit,
     onSide: (Side) -> Unit,
     onPlan: () -> Unit,
+    onEditStart: (Boolean) -> Unit,
+    onUseGps: () -> Unit,
     onMaps: () -> Unit,
     onLicences: () -> Unit,
 ) {
@@ -56,10 +59,54 @@ fun SearchScreen(
             TextButton(onClick = onMaps) { Text("Karten", fontSize = 14.sp, color = C.muted) }
             TextButton(onClick = onLicences) { Text("Lizenzen", fontSize = 14.sp, color = C.muted) }
         }
+        BackHandler(enabled = s.editingStart) { onEditStart(false) }
+        if (s.editingStart) {
+            // picking the start: own search, the GPS position first
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Start wählen", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { onEditStart(false) }) { Text("Abbrechen", fontSize = 15.sp) }
+            }
+            OutlinedTextField(
+                value = s.startQuery,
+                onValueChange = onQuery,
+                placeholder = { Text("Start: Adresse oder Ort") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LazyColumn(Modifier.weight(1f)) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onUseGps).padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("◎ Mein Standort (GPS)", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = C.route)
+                            if (s.position == null) Text("Noch kein GPS-Signal", fontSize = 14.sp, color = C.muted)
+                        }
+                    }
+                }
+                items(s.results) { p -> ResultRow(p, s, onChoose) }
+            }
+            return@Column
+        }
+        Row(
+            Modifier.fillMaxWidth().background(C.surface, RoundedCornerShape(12.dp)).padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text("Start", fontSize = 13.sp, color = C.muted)
+                Text(
+                    s.start?.label?.substringBefore(", ")
+                        ?: if (s.position != null) "Mein Standort (GPS)" else "Mein Standort (GPS) · kein Signal",
+                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = { onEditStart(true) }) { Text("Ändern", fontSize = 15.sp) }
+        }
         OutlinedTextField(
             value = s.query,
             onValueChange = onQuery,
-            placeholder = { Text("Adresse oder Ort") },
+            placeholder = { Text("Ziel: Adresse oder Ort") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -74,17 +121,17 @@ fun SearchScreen(
                 Text("Für einen Ort gibt es keine Straße: die Route endet an der nächsten Straße.", fontSize = 14.sp, color = C.muted)
             }
         }
-        val ready = s.destination != null && s.position != null && !s.routing
+        val haveStart = s.start != null || s.position != null
         Button(
             onClick = onPlan,
-            enabled = ready,
+            enabled = s.destination != null && haveStart && !s.routing,
             modifier = Modifier.fillMaxWidth().height(60.dp),
             shape = RoundedCornerShape(16.dp),
         ) {
             Text(
                 when {
                     s.routing -> "Route wird berechnet …"
-                    s.destination != null && s.position == null -> "Warte auf GPS …"
+                    s.destination != null && !haveStart -> "Warte auf GPS … oder Start wählen"
                     else -> "Route berechnen"
                 },
                 fontSize = 18.sp,
@@ -96,7 +143,7 @@ fun SearchScreen(
 
 @Composable
 private fun ResultRow(p: Place, s: UiState, onChoose: (Place) -> Unit) {
-    val chosen = p == s.destination
+    val chosen = p == (if (s.editingStart) s.start else s.destination)
     Row(
         Modifier
             .fillMaxWidth()

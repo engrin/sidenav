@@ -46,6 +46,11 @@ data class UiState(
     val query: String = "",
     val results: List<Place> = emptyList(),
     val destination: Place? = null,
+    /** Start picked by hand; null = the phone's GPS position. */
+    val start: Place? = null,
+    /** The search field is picking the start, not the destination. */
+    val editingStart: Boolean = false,
+    val startQuery: String = "",
     val side: Side = Side.RIGHT,
     val optimize: Optimize = Optimize.TIME,
     /** Both routes, so the overview can show time and distance of each (Schnellste / Kürzeste). */
@@ -81,9 +86,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Search as the user types; earlier searches still running are dropped. */
+    /** Search as the user types (destination, or the start while picking it); earlier searches are dropped. */
     fun query(text: String) {
-        _state.update { it.copy(query = text) }
+        val picking = _state.value.editingStart
+        _state.update { if (picking) it.copy(startQuery = text) else it.copy(query = text) }
         searchJob?.cancel()
         val e = engine ?: return
         if (text.isBlank()) {
@@ -92,28 +98,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         searchJob = viewModelScope.launch {
             delay(150) // typing
-            val found = withContext(Dispatchers.Default) { e.search(text, _state.value.position) }
+            val st = _state.value
+            val near = if (picking) st.position else st.start?.point ?: st.position
+            val found = withContext(Dispatchers.Default) { e.search(text, near) }
             _state.update { it.copy(results = found) }
         }
     }
 
-    fun choose(p: Place) = _state.update { it.copy(destination = p, routes = emptyMap()) }
+    fun choose(p: Place) = _state.update {
+        if (it.editingStart) it.copy(start = p, editingStart = false, results = emptyList(), routes = emptyMap())
+        else it.copy(destination = p, routes = emptyMap())
+    }
+
+    /** Opens or closes picking the start; closing shows the destination results again. */
+    fun editStart(on: Boolean) {
+        _state.update { it.copy(editingStart = on, startQuery = "", results = emptyList()) }
+        if (!on) query(_state.value.query)
+    }
+
+    /** Back to the GPS position as start. */
+    fun useGps() {
+        _state.update { it.copy(start = null, editingStart = false, results = emptyList(), routes = emptyMap()) }
+        query(_state.value.query)
+    }
 
     fun side(s: Side) = _state.update { it.copy(side = s, routes = emptyMap()) }
 
     fun optimize(o: Optimize) = _state.update { it.copy(optimize = o) }
 
-    /** Computes the fastest and the shortest route from the current position. */
+    /** Computes the fastest and the shortest route from the start picked by hand, or else the GPS position. */
     fun plan() {
         val s = _state.value
         val e = engine ?: return
-        val from = s.position ?: return
+        val from = s.start?.point ?: s.position ?: return
+        val heading = if (s.start == null) s.heading else null // the GPS bearing says nothing about another start
         val to = s.destination ?: return
         _state.update { it.copy(routing = true) }
         viewModelScope.launch {
             val routes = withContext(Dispatchers.Default) {
                 Optimize.entries.associateWith { o ->
-                    e.route(RouteRequest(from, to.point, s.side, to.targetStreet, o, s.heading))
+                    e.route(RouteRequest(from, to.point, s.side, to.targetStreet, o, heading))
                 }
             }
             _state.update { it.copy(routes = routes, routing = false) }
