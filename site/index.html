@@ -42,7 +42,7 @@
     <div class="card"><h3>Arrive on the right side</h3><p>Choose right, left or either: the route approaches the
       destination from the matching direction, so you don't cross oncoming traffic.</p></div>
     <div class="card"><h3>Fully offline</h3><p>Search, routing and the map run on the phone. The internet is only
-      used to download maps.</p></div>
+      used to download maps and corrections.</p></div>
     <div class="card"><h3>Realistic times</h3><p>Stop signs, give-way rules and traffic lights count towards the
       route and the arrival time.</p></div>
     <div class="card"><h3>Your own corrections</h3><p>Fix what the map gets wrong, for example a missing stop sign;
@@ -55,10 +55,17 @@
     search and the route overview work; turn-by-turn guidance and voice are coming.</p>
 
   <h2>Maps</h2>
-  <p>The app downloads maps itself (Karten → Herunterladen). The files are listed here for manual installation:
+  <p>The app downloads maps itself (Menü → Karten → Herunterladen). The files are listed here for manual installation:
     copy them, named <code>&lt;region&gt;.snr</code>, <code>.idx</code> and <code>.pmtiles</code>, to
     <code>Android/data/net.sidenav.app/files/</code> on the phone.</p>
   {{MAPS}}
+
+  <h2>Corrections</h2>
+  <p>Local knowledge that OpenStreetMap lacks, such as a missing stop sign. Routes apply it on top of every map,
+    and it survives map updates. The app loads this file itself (Menü → Korrekturen → Laden), or copy it to
+    <code>Android/data/net.sidenav.app/files/corrections.toml</code>. The format is described in the
+    <a href="{{REPO}}#your-own-corrections">README</a>.</p>
+  {{CORRECTIONS}}
 
   <footer class="muted">
     <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, available under
