@@ -7,7 +7,7 @@ set -euo pipefail
 ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 # Check https://developer.android.com/studio#command-line-tools-only for the latest build number.
 CMDLINE_TOOLS_ZIP="commandlinetools-linux-17093898_latest.zip"
-ANDROID_PLATFORM="platforms;android-36"
+ANDROID_PLATFORM="platforms;android-37.2"
 ANDROID_BUILD_TOOLS="build-tools;36.1.0"
 # keep in step with ndkVersion in android/app/build.gradle.kts
 ANDROID_NDK="ndk;30.0.16248370"

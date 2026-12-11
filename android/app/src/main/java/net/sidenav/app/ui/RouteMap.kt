@@ -53,6 +53,7 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, modifier: Modifier = M
     val context = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(context)
+        MapLibre.setConnected(false) // offline: never try to fetch tiles, styles or fonts
         MapView(context).apply { onCreate(null) }
     }
     var style by remember { mutableStateOf<Style?>(null) }
