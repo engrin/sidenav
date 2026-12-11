@@ -15,7 +15,7 @@ traffic). The route is planned so you approach from the matching direction, and 
 |---|---|---|
 | `router/` | Own offline car router in Rust. One compact, read-only, memory-mapped file per region (`.snr`), in the style of [tachyon](https://github.com/marselnenaj/tachyon). Target side is part of the core search. | working (Bremen) |
 | `search/` | Offline address search: a thin Rust layer over [tachyon](https://github.com/marselnenaj/tachyon) (MIT). One memory-mapped `.idx` file per region. Returns the point and the street to give the router. | working (CLI) |
-| `android/` | The SideNav app (Kotlin, MapLibre map, package `net.sidenav.app`). Calls the router and search through JNI. | planned |
+| `android/` | The SideNav app (Kotlin, MapLibre map, package `net.sidenav.app`). Calls the router and search through JNI (`bridge/`). | skeleton, not yet compiled |
 | `data/` | OSM extracts and built data files. Not committed. | local only |
 | `scripts/` | Setup and helper scripts. | |
 
@@ -28,9 +28,9 @@ Base image: **Ubuntu 24.04 (x86_64)**. You need:
 | Rust (rustup, cargo) | 1.75+ (stable is fine) | router, tachyon |
 | Rust Android targets | `aarch64-linux-android`, `x86_64-linux-android`, `armv7-linux-androideabi` | building the native libraries for the app |
 | `cargo-ndk` | latest | cross-compiling Rust with the Android NDK |
-| JDK | 17 | Gradle / Android build |
+| JDK | 21 | Gradle / Android build, Planetiler (map tiles) |
 | Android SDK command-line tools | latest | `sdkmanager` |
-| Android SDK packages | `platform-tools`, `platforms;android-35`, `build-tools;35.0.0`, `ndk;27.2.12479018` | building the APK |
+| Android SDK packages | `platform-tools`, `platforms;android-36`, `build-tools;36.1.0`, `ndk;31.0.16996043` | building the APK |
 | clang, build-essential, pkg-config | distro | native builds |
 | git, curl, unzip, zstd, ripgrep, python3 | distro | downloads, tachyon dumps (`.zst`), tooling |
 

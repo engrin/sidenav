@@ -6,17 +6,18 @@ set -euo pipefail
 
 ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 # Check https://developer.android.com/studio#command-line-tools-only for the latest build number.
-CMDLINE_TOOLS_ZIP="commandlinetools-linux-13114758_latest.zip"
-ANDROID_PLATFORM="platforms;android-35"
-ANDROID_BUILD_TOOLS="build-tools;35.0.0"
-ANDROID_NDK="ndk;27.2.12479018"
+CMDLINE_TOOLS_ZIP="commandlinetools-linux-17093898_latest.zip"
+ANDROID_PLATFORM="platforms;android-36"
+ANDROID_BUILD_TOOLS="build-tools;36.1.0"
+# keep in step with ndkVersion in android/app/build.gradle.kts
+ANDROID_NDK="ndk;31.0.16996043"
 RUST_ANDROID_TARGETS="aarch64-linux-android x86_64-linux-android armv7-linux-androideabi"
 
 echo "== apt packages"
 apt-get update
 apt-get install -y --no-install-recommends \
   build-essential clang pkg-config git curl unzip zstd ripgrep python3 \
-  openjdk-17-jdk-headless ca-certificates
+  openjdk-21-jdk-headless ca-certificates
 
 echo "== Rust"
 if ! command -v cargo >/dev/null; then
