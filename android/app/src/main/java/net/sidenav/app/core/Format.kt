@@ -46,6 +46,16 @@ object Format {
         else -> "Die Route konnte nicht berechnet werden."
     }
 
+    /** Compass bearing from [a] to [b], degrees. */
+    fun bearing(a: LatLon, b: LatLon): Double {
+        val la = Math.toRadians(a.lat)
+        val lb = Math.toRadians(b.lat)
+        val dl = Math.toRadians(b.lon - a.lon)
+        val y = sin(dl) * cos(lb)
+        val x = cos(la) * sin(lb) - sin(la) * cos(lb) * cos(dl)
+        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360) % 360
+    }
+
     /** Straight-line distance in metres. */
     fun metres(a: LatLon, b: LatLon): Double {
         val r = 6_371_000.0

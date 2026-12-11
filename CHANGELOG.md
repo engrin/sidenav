@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Turn-by-turn navigation ("Losfahren"): the map follows and turns with the car, the next turn is shown large with
+  its distance and street, a "Danach" line shows a turn that follows right after, and the bottom bar shows arrival
+  time, time and distance left and the destination side. Leaving the route computes a new one.
+- German voice announcements with the phone's offline voice: about a minute before a turn, again about 20 seconds
+  before, "Jetzt …" at the turn, "Danach …" for a quick second turn, the destination side shortly before arriving,
+  and the arrival. Road numbers are spoken as words ("B elf"). Music gets quieter while it speaks.
+- Navigation keeps running with the screen off or another app in front (notification "Navigation läuft").
+- "Simulieren" plays a route on the phone, to see and hear the guidance before driving (×1, ×2, ×4).
+- "Sprachausgabe" screen (in "Menü"): announcements on or off, which offline voice is used, a test announcement.
+- Arrival screen showing the destination side.
+
 ## [0.4] - 2026-12-11
 
 ### Added

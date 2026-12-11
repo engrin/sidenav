@@ -57,7 +57,7 @@ fun SearchScreen(
     onPlan: () -> Unit,
     onEditStart: (Boolean) -> Unit,
     onUseGps: () -> Unit,
-    /** Opens "maps", "corrections" or "licences". */
+    /** Opens "maps", "corrections", "voice" or "licences". */
     onOpen: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -67,7 +67,7 @@ fun SearchScreen(
                 var menu by remember { mutableStateOf(false) }
                 TextButton(onClick = { menu = true }) { Text("Menü ▾", fontSize = 15.sp, color = C.muted) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    listOf("maps" to "Karten", "corrections" to "Korrekturen", "licences" to "Lizenzen").forEach { (id, label) ->
+                    listOf("maps" to "Karten", "corrections" to "Korrekturen", "voice" to "Sprachausgabe", "licences" to "Lizenzen").forEach { (id, label) ->
                         DropdownMenuItem(text = { Text(label, fontSize = 17.sp) }, onClick = { menu = false; onOpen(id) })
                     }
                 }
