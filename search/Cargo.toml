@@ -3,7 +3,7 @@ name = "sidenav-search"
 version = "0.1.0"
 edition = "2021"
 description = "Offline address search for SideNav, a thin layer over tachyon"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [lib]
 name = "sidenav_search"

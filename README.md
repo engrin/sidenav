@@ -149,5 +149,14 @@ street (e.g. a house or address position), so choose a destination off the road 
 
 ## Licences and attribution
 
+SideNav is licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`, see
+[LICENSE](LICENSE)). engrin is the proxy under section 14 of the license and may publicly accept later versions of the
+AGPL for SideNav.
+
+Third-party parts keep their own licences:
+
 - Map and routing data: © OpenStreetMap contributors, ODbL. Data files built from OSM are derived databases under the ODbL.
 - tachyon: MIT.
+- Rust crates used by router, search and bridge: MIT, Apache-2.0, BSD, Zlib or Unicode-3.0 (permissive).
+- Android app: AndroidX / Jetpack Compose (Apache-2.0), MapLibre Native (BSD-2-Clause). The app lists them under
+  "Lizenzen".
