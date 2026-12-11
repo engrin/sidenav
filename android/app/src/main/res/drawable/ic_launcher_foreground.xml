@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon: the split arrow. Left half blue (the route), right half amber (the destination side). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- shadow: the arrow, offset and translucent (vector drawables have no blur) -->
+    <group android:translateY="1.5">
+        <path android:fillColor="#000000" android:fillAlpha="0.35"
+            android:pathData="M54,24L74,76.5Q75,79.5 72,78L54,68L36,78Q33,79.5 34,76.5Z" />
+    </group>
+    <path android:pathData="M54,24L54,68L36,78Q33,79.5 34,76.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="24" android:endX="54" android:endY="79.5"
+                android:startColor="#FF7CC4FF" android:endColor="#FF2B8CF0" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,24L74,76.5Q75,79.5 72,78L54,68Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="24" android:endX="54" android:endY="79.5"
+                android:startColor="#FFFFD166" android:endColor="#FFFF9F0A" />
+        </aapt:attr>
+    </path>
+</vector>
