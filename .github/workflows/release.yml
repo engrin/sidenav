@@ -1,4 +1,6 @@
 # Builds the signed release APK.
+# - Push to main that touches app or Rust code: tests and build only (keeps the caches warm for tag builds,
+#   which may read but not save caches); the APK is attached to the run as an artifact.
 # - Run by hand (Actions → Release APK → Run workflow): the APK is attached to the run as an artifact.
 # - Push a tag v* (git tag v0.2 && git push origin v0.2): the APK is also published as a GitHub release, with the
 #   version's section of CHANGELOG.md as its notes (the run stops early when that section is missing).
@@ -9,6 +11,9 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: [main]
+    # not evaluated for tag pushes
+    paths: ["android/**", "router/**", "search/**", "bridge/**", "scripts/licenses*", ".github/workflows/release.yml"]
 
 permissions:
   contents: write # create the release on tags
@@ -63,7 +68,7 @@ jobs:
 
       - name: Version
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then name="${GITHUB_REF_NAME#v}"; else name="0.1-${GITHUB_SHA::7}"; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then name="${GITHUB_REF_NAME#v}"; else name="dev-${GITHUB_SHA::7}"; fi
           echo "SIDENAV_VERSION_NAME=$name" >> "$GITHUB_ENV"
           echo "SIDENAV_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))" >> "$GITHUB_ENV"
 
