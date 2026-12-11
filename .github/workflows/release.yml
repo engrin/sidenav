@@ -1,6 +1,7 @@
 # Builds the signed release APK.
 # - Run by hand (Actions → Release APK → Run workflow): the APK is attached to the run as an artifact.
-# - Push a tag v* (git tag v0.2 && git push origin v0.2): the APK is also published as a GitHub release.
+# - Push a tag v* (git tag v0.2 && git push origin v0.2): the APK is also published as a GitHub release, with the
+#   version's section of CHANGELOG.md as its notes (the run stops early when that section is missing).
 # Needs the repository secrets SIDENAV_KEYSTORE_BASE64, SIDENAV_KEYSTORE_PASSWORD and SIDENAV_KEY_ALIAS.
 name: Release APK
 
@@ -22,8 +23,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # full history and tags for the changelog
+
+      - name: Release notes from CHANGELOG.md
+        if: github.ref_type == 'tag'
+        run: python3 scripts/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -86,6 +89,4 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/changelog.py "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" "$APK" --title "SideNav $SIDENAV_VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        run: gh release create "$GITHUB_REF_NAME" "$APK" --title "SideNav $SIDENAV_VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md"

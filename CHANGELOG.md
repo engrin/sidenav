@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to SideNav are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1] - 2026-12-11
+
+First build of the app for testing on the phone. Search and the route overview work; turn-by-turn guidance and
+voice are still missing.
+
+### Added
+
+- Routing that respects the destination side: choose right, left or any, and the route approaches the destination
+  from the matching direction. If the side cannot be reached (one-way street, no place to turn), the route says so.
+- Offline address search for a region, with the destination's street passed to the router so the route ends on
+  the right street, not on a driveway behind the building.
+- Waiting times at stop signs, give-way signs and traffic lights count towards the route and the arrival time.
+- Your own map corrections (`corrections.toml`) override the map data, for example a missing stop sign.
+- Farms and hamlets are reached over farm tracks.
+- Android app (German): destination search, side picker, route overview with fastest and shortest route, arrival
+  time, the list of steps and the route on an offline map.
+- "Lizenzen" screen with SideNav's licence, the OpenStreetMap credit and the licences of all bundled libraries.
+- Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
+- Signed release builds, so each new version installs over the previous one.
+
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.1...HEAD
+[0.1]: https://github.com/engrin/sidenav/releases/tag/v0.1
