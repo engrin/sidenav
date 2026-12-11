@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3] - 2026-12-11
+
 ### Added
 
 - Choose the start by hand ("Start" → "Ändern"): plan a route from any address, without GPS. "Mein Standort
@@ -47,6 +49,7 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.2...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.3...HEAD
+[0.3]: https://github.com/engrin/sidenav/compare/v0.2...v0.3
 [0.2]: https://github.com/engrin/sidenav/compare/v0.1...v0.2
 [0.1]: https://github.com/engrin/sidenav/releases/tag/v0.1
