@@ -20,6 +20,12 @@ import kotlinx.coroutines.withContext
 import net.sidenav.app.core.Corrections
 import net.sidenav.app.core.CorrectionsCheck
 import net.sidenav.app.core.Engine
+import net.sidenav.app.core.Fix
+import net.sidenav.app.core.Format
+import net.sidenav.app.core.NavState
+import net.sidenav.app.core.Navigator
+import net.sidenav.app.core.Route
+import net.sidenav.app.core.Voice
 import net.sidenav.app.core.LatLon
 import net.sidenav.app.core.Optimize
 import net.sidenav.app.core.Place
@@ -74,6 +80,23 @@ data class CorrectionsUi(
     val failed: Boolean = false,
 )
 
+/** A drive in progress ("Fahrt"): the route being followed and where the driver is on it. */
+data class NavUi(
+    val route: Route,
+    val dest: Place,
+    val side: Side,
+    val optimize: Optimize,
+    /** null until the first fix. */
+    val state: NavState? = null,
+    val rerouting: Boolean = false,
+    /** No GPS fix for a few seconds (tunnel, indoors). */
+    val gpsLost: Boolean = false,
+    /** The route is played instead of GPS, [speedup] times as fast as its average speed. */
+    val simulating: Boolean = false,
+    val speedup: Int = 1,
+    val lastSaid: String? = null,
+)
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
@@ -83,6 +106,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var engine: Engine? = null
     private var searchJob: Job? = null
     private var checkJob: Job? = null
+
+    private val _nav = MutableStateFlow<NavUi?>(null)
+    val nav: StateFlow<NavUi?> = _nav
+    val voice = Voice(app)
+    private val voicePrefs = app.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    private val _voiceOn = MutableStateFlow(voicePrefs.getBoolean("on", true))
+    val voiceOn: StateFlow<Boolean> = _voiceOn
+    private var navigator: Navigator? = null
+    private var navJobs: List<Job> = emptyList()
+    private var lastFixAt = 0L
+    private var lastReroute = 0L
 
     init {
         loadRegion()
@@ -165,6 +199,129 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun back() = _state.update { it.copy(routes = emptyMap()) }
+
+    // ---- navigation ("Losfahren"): follow the chosen route with GPS, or play it ("Simulieren")
+
+    /** Starts the drive on the route shown; with [simulate] the route is played instead of following GPS. */
+    fun startNav(simulate: Boolean) {
+        val s = _state.value
+        val route = (s.routes[s.optimize] as? RouteResult.Ok)?.route ?: return
+        val dest = s.destination ?: return
+        stopNav()
+        navigator = Navigator(route)
+        _nav.value = NavUi(route, dest, s.side, s.optimize, simulating = simulate)
+        lastFixAt = System.currentTimeMillis()
+        NavService.start(getApplication(), dest.label.substringBefore(", "))
+        navJobs = listOfNotNull(
+            viewModelScope.launch { watchGps() },
+            if (simulate) viewModelScope.launch { simulate(route) } else null,
+        )
+    }
+
+    fun stopNav() {
+        navJobs.forEach { it.cancel() }
+        navJobs = emptyList()
+        navigator = null
+        if (_nav.value != null) {
+            _nav.value = null
+            voice.stop()
+            NavService.stop(getApplication())
+        }
+    }
+
+    /** Simulation speed: ×1, ×2, ×4, then ×1 again. */
+    fun speedup() = _nav.update { it?.copy(speedup = if (it.speedup >= 4) 1 else it.speedup * 2) }
+
+    fun voiceOn(on: Boolean) {
+        _voiceOn.value = on
+        voicePrefs.edit().putBoolean("on", on).apply()
+        if (!on) voice.stop()
+    }
+
+    fun testVoice() = voice.say("In 300 Metern links abbiegen auf die Plinganserstraße, B elf.", interrupt = true)
+
+    private fun onFix(f: Fix, simulated: Boolean) {
+        val n = _nav.value ?: return
+        val nav = navigator ?: return
+        if (n.simulating != simulated) return
+        lastFixAt = System.currentTimeMillis()
+        val (st, say) = nav.update(f)
+        if (_voiceOn.value) say.forEach { voice.say(it) }
+        _nav.update { it?.copy(state = st, gpsLost = false, lastSaid = say.lastOrNull() ?: it.lastSaid) }
+        if (st.arrived) {
+            navJobs.forEach { it.cancel() }
+            navJobs = emptyList()
+            NavService.stop(getApplication())
+        } else if (st.offRoute) {
+            reroute(f)
+        }
+    }
+
+    /** Off the route: a new one from here, to the same destination and side. */
+    private fun reroute(f: Fix) {
+        val n = _nav.value ?: return
+        val e = engine ?: return
+        val now = System.currentTimeMillis()
+        if (n.rerouting || now - lastReroute < REROUTE_EVERY_MS) return
+        lastReroute = now
+        _nav.update { it?.copy(rerouting = true) }
+        viewModelScope.launch {
+            val heading = f.bearing?.takeIf { f.speed > 2 }
+            val r = withContext(Dispatchers.Default) {
+                runCatching { e.route(RouteRequest(f.at, n.dest.point, n.side, n.dest.targetStreet, n.optimize, heading)) }.getOrNull()
+            }
+            if (_nav.value == null) return@launch
+            if (r is RouteResult.Ok) {
+                navigator = Navigator(r.route, announceStart = false)
+                _nav.update { it?.copy(route = r.route, rerouting = false) }
+            } else {
+                _nav.update { it?.copy(rerouting = false) }
+            }
+        }
+    }
+
+    private suspend fun watchGps() {
+        while (true) {
+            delay(1000)
+            val n = _nav.value ?: return
+            val lost = !n.simulating && System.currentTimeMillis() - lastFixAt > GPS_LOST_MS
+            if (lost != n.gpsLost) _nav.update { it?.copy(gpsLost = lost) }
+        }
+    }
+
+    /** Plays the route at its average speed (times the speedup), one fix a second. */
+    private suspend fun simulate(route: Route) {
+        val g = route.geometry
+        if (g.size < 2) return
+        val v = (route.distanceM / route.durationS.coerceAtLeast(1.0)).coerceIn(8.0, 36.0)
+        var i = 1
+        var t = 0.0 // metres into segment i-1 → i
+        while (true) {
+            val speed = v * (_nav.value?.speedup ?: return)
+            var step = speed
+            while (i < g.size) {
+                val len = Format.metres(g[i - 1], g[i])
+                if (t + step <= len) {
+                    t += step
+                    break
+                }
+                step -= len - t
+                t = 0.0
+                i++
+            }
+            if (i >= g.size) {
+                onFix(Fix(g.last(), 0.0, null, 5.0), simulated = true)
+                return
+            }
+            val a = g[i - 1]
+            val b = g[i]
+            val len = Format.metres(a, b).coerceAtLeast(0.01)
+            val k = t / len
+            val at = LatLon(a.lat + k * (b.lat - a.lat), a.lon + k * (b.lon - a.lon))
+            onFix(Fix(at, speed, Format.bearing(a, b), 5.0), simulated = true)
+            delay(1000)
+        }
+    }
 
     // ---- corrections (corrections.toml): load from a web address or edit on the phone
 
@@ -276,18 +433,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 heading = if (l.hasBearing() && l.hasSpeed() && l.speed > 2f) l.bearing.toDouble() else null,
             )
         }
+        val speed = if (l.hasSpeed()) l.speed.toDouble() else 0.0
+        val bearing = if (l.hasBearing() && speed > 1) l.bearing.toDouble() else null
+        onFix(Fix(LatLon(l.latitude, l.longitude), speed, bearing, if (l.hasAccuracy()) l.accuracy.toDouble() else 30.0), simulated = false)
     }
 
     /** Call once the location permission is granted. */
     @SuppressLint("MissingPermission")
     fun startLocation() {
         val lm = getApplication<Application>().getSystemService(LocationManager::class.java) ?: return
-        lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let(listener::onLocationChanged)
+        // the last known position only fills the start; navigation waits for live fixes
+        lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { l ->
+            _state.update { it.copy(position = LatLon(l.latitude, l.longitude)) }
+        }
         lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
     }
 
     override fun onCleared() {
+        stopNav()
+        voice.shutdown()
         getApplication<Application>().getSystemService(LocationManager::class.java)?.removeUpdates(listener)
         engine?.close()
+    }
+
+    private companion object {
+        const val REROUTE_EVERY_MS = 8_000L
+        const val GPS_LOST_MS = 6_000L
     }
 }

@@ -42,7 +42,13 @@ import java.time.LocalTime
 
 /** Routenübersicht: the route on the map, fastest or shortest, the arrival side, the steps. */
 @Composable
-fun RouteScreen(s: UiState, region: Region, onOptimize: (Optimize) -> Unit, onBack: () -> Unit) {
+fun RouteScreen(
+    s: UiState,
+    region: Region,
+    onOptimize: (Optimize) -> Unit,
+    onStart: (simulate: Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
     BackHandler(onBack = onBack)
     val dest = s.destination ?: return
     val result = s.routes[s.optimize]
@@ -94,9 +100,14 @@ fun RouteScreen(s: UiState, region: Region, onOptimize: (Optimize) -> Unit, onBa
                 is RouteResult.Failed -> Text(Format.routeError(result.code), fontSize = 16.sp, color = C.error)
                 null -> {}
             }
-            // the turn-by-turn screen is the next step of the app
-            Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp)) {
-                Text("Losfahren (folgt)", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            val ok = result is RouteResult.Ok
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { onStart(false) }, enabled = ok,
+                    modifier = Modifier.weight(1f).height(60.dp), shape = RoundedCornerShape(16.dp),
+                ) { Text("Losfahren", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                // plays the route on the phone: to hear and see the guidance before driving
+                TextButton(onClick = { onStart(true) }, enabled = ok) { Text("Simulieren", fontSize = 16.sp) }
             }
         }
     }

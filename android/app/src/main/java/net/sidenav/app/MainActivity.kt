@@ -2,7 +2,11 @@ package net.sidenav.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -18,19 +22,44 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.sidenav.app.ui.ArrivalScreen
 import net.sidenav.app.ui.CorrectionsScreen
 import net.sidenav.app.ui.LicencesScreen
 import net.sidenav.app.ui.MapsScreen
 import net.sidenav.app.ui.MessageScreen
 import net.sidenav.app.ui.MissingDataScreen
+import net.sidenav.app.ui.NavScreen
 import net.sidenav.app.ui.RouteScreen
 import net.sidenav.app.ui.SearchScreen
 import net.sidenav.app.ui.SideNavTheme
+import net.sidenav.app.ui.VoiceScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
     private val maps: MapsViewModel by viewModels()
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** The "Navigation läuft" notification needs this permission from Android 13 on; navigation runs without it. */
+    private fun askNotifications() {
+        val p = Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+            notifications.launch(p)
+        }
+    }
+
+    /** The speech engine's screen for installing voice data; else the system's speech settings. */
+    private fun installVoice() {
+        val tries = listOf(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA), Intent("com.android.settings.TTS_SETTINGS"))
+        for (i in tries) {
+            try {
+                startActivity(i)
+                return
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +69,10 @@ class MainActivity : ComponentActivity() {
                     val s by vm.state.collectAsStateWithLifecycle()
                     val m by maps.state.collectAsStateWithLifecycle()
                     val c by vm.corrections.collectAsStateWithLifecycle()
-                    // screens on top of the main flow: "licences", "maps" or "corrections"
+                    val nav by vm.nav.collectAsStateWithLifecycle()
+                    val voiceOn by vm.voiceOn.collectAsStateWithLifecycle()
+                    val voice by vm.voice.status.collectAsStateWithLifecycle()
+                    // screens on top of the main flow: "licences", "maps", "corrections" or "voice"
                     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
                     // a region was installed or deleted: reopen the data
                     LaunchedEffect(m.changes) { if (m.changes > 0) vm.loadRegion() }
@@ -55,7 +87,22 @@ class MainActivity : ComponentActivity() {
                             permission.launch(p)
                         }
                     }
+                    // a drive in progress comes first
+                    val d0 = s.data
+                    nav?.let { n ->
+                        if (n.state?.arrived == true) ArrivalScreen(n, vm::stopNav)
+                        else if (d0 is Data.Ready) NavScreen(n, d0.region, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav)
+                        return@Surface
+                    }
                     when (overlay) {
+                        "voice" -> {
+                            LifecycleResumeEffect(Unit) {
+                                vm.voice.refresh() // back from installing a voice
+                                onPauseOrDispose {}
+                            }
+                            VoiceScreen(voice, voiceOn, vm::voiceOn, vm::testVoice, ::installVoice) { overlay = null }
+                            return@Surface
+                        }
                         "licences" -> {
                             LicencesScreen { overlay = null }
                             return@Surface
@@ -81,7 +128,7 @@ class MainActivity : ComponentActivity() {
                             if (s.routes.isEmpty()) {
                                 SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps) { overlay = it }
                             } else {
-                                RouteScreen(s, d.region, vm::optimize, vm::back)
+                                RouteScreen(s, d.region, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) }, vm::back)
                             }
                     }
                 }
