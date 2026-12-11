@@ -89,4 +89,11 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "$APK" --title "SideNav $SIDENAV_VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        run: |
+          # a tag pushed again (e.g. moved): replace the APK and notes of the existing release
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$APK" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" "$APK" --title "SideNav $SIDENAV_VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
