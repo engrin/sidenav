@@ -3,7 +3,7 @@ name = "sidenav-router"
 version = "0.1.0"
 edition = "2021"
 description = "Offline car router with destination-side (curbside) support, one mmap file per region"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [lib]
 name = "sidenav_router"
