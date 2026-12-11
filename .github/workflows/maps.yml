@@ -1,0 +1,165 @@
+# Builds the downloadable region maps and publishes them on the release "maps-snr<N>" (N = the .snr format version
+# in router/src/format.rs, so an app only ever loads maps it can read). Per region: <id>-<date>.snr (routing),
+# .idx (search, tachyon) and .pmtiles (map, Protomaps basemap built with Planetiler), all from the same Geofabrik
+# extract. catalog.json lists them with size and SHA-256; it is replaced last, then the files it no longer names
+# are deleted, so the app never sees a catalog pointing at missing files.
+# The Pages workflow (site.yml) runs afterwards and publishes the catalog for the app and the download page.
+# Map data: © OpenStreetMap contributors, ODbL.
+name: Maps
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 2 * *" # monthly, 2nd at 03:00 UTC
+
+permissions:
+  contents: write
+
+concurrency:
+  group: maps
+  cancel-in-progress: false
+
+env:
+  # protomaps/basemaps has no releases: pinned commit, built with Maven
+  BASEMAPS_REF: 42ffaaa4a85a41bfcb23e43cc0f5b492a5eca123
+  TACHYON_REV: aa3ba1eb412c8d7c218103801b9a7579187578d4
+
+jobs:
+  region:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        region:
+          - { id: oberbayern, name: Oberbayern, geofabrik: europe/germany/bayern/oberbayern/oberbayern }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: protomaps/basemaps
+          ref: ${{ env.BASEMAPS_REF }}
+          path: basemaps
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: basemaps/tiles/pom.xml
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: router -> target
+          cache-bin: true
+
+      - name: Tools
+        run: |
+          nproc; free -h; df -h .
+          (cd router && cargo build --release --locked)
+          command -v tachyon || cargo install --locked --git https://github.com/marselnenaj/tachyon --rev "$TACHYON_REV"
+          (cd basemaps/tiles && mvn -q clean package -DskipTests)
+
+      - name: OSM extract
+        id: pbf
+        run: |
+          mkdir -p work out
+          # -R: the file gets the server's Last-Modified time, the extract's date shown in the app
+          curl -sSfLR -o work/region.osm.pbf "https://download.geofabrik.de/${{ matrix.region.geofabrik }}-latest.osm.pbf"
+          echo "date=$(date -u -r work/region.osm.pbf +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          ls -la work
+
+      - name: Routing (.snr)
+        run: router/target/release/sidenav-router build --pbf work/region.osm.pbf --out "out/${{ matrix.region.id }}.snr"
+
+      - name: Search (.idx)
+        run: |
+          tachyon build --pbf work/region.osm.pbf --cc de --out work/idx
+          mv work/idx/de.idx "out/${{ matrix.region.id }}.idx"
+
+      - name: Map (.pmtiles)
+        run: |
+          java -Xmx8g -jar basemaps/tiles/target/*-with-deps.jar --osm-path=work/region.osm.pbf --download \
+            --output="out/${{ matrix.region.id }}.pmtiles" --force
+          rm -rf data # downloaded sources (water polygons, Natural Earth)
+
+      - name: Upload files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ matrix.region.id }}
+          NAME: ${{ matrix.region.name }}
+          DATE: ${{ steps.pbf.outputs.date }}
+        run: |
+          snr=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);/\1/p' router/src/format.rs)
+          tag="maps-snr$snr"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --latest=false --target "$GITHUB_SHA" \
+            --title "Maps (.snr format $snr)" \
+            --notes "Region maps for SideNav apps that read .snr format $snr. Downloaded by the app; see catalog.json. Map data © OpenStreetMap contributors, available under the Open Database License (ODbL)."
+          files=()
+          for ext in snr idx pmtiles; do
+            mv "out/$ID.$ext" "out/$ID-$DATE.$ext"
+            files+=("out/$ID-$DATE.$ext")
+          done
+          gh release upload "$tag" "${files[@]}" --clobber
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          python3 - "$base" "$ID" "$NAME" "$DATE" "${files[@]}" > "out/$ID.json" <<'EOF'
+          import hashlib, json, os, sys
+          base, rid, name, date, *paths = sys.argv[1:]
+          def sha(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for b in iter(lambda: f.read(1 << 20), b""):
+                      h.update(b)
+              return h.hexdigest()
+          print(json.dumps({"id": rid, "name": name, "date": date, "files": [
+              {"kind": p.rsplit(".", 1)[1], "name": os.path.basename(p), "url": f"{base}/{os.path.basename(p)}",
+               "size": os.path.getsize(p), "sha256": sha(p)}
+              for p in paths]}))
+          EOF
+          cat "out/$ID.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: region-${{ matrix.region.id }}
+          path: out/${{ matrix.region.id }}.json
+
+  catalog:
+    needs: region
+    if: ${{ !cancelled() }} # publish the regions that built, keep the others from the old catalog
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: region-*
+          merge-multiple: true
+          path: regions
+
+      - name: Publish catalog.json, delete old files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          snr=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);/\1/p' router/src/format.rs)
+          tag="maps-snr$snr"
+          gh release download "$tag" -p catalog.json -O old.json 2>/dev/null || echo '{"regions":[]}' > old.json
+          python3 - "$snr" old.json regions > catalog.json <<'EOF'
+          import json, pathlib, sys
+          snr, old, folder = int(sys.argv[1]), json.load(open(sys.argv[2])), pathlib.Path(sys.argv[3])
+          new = {r["id"]: r for r in (json.loads(p.read_text()) for p in folder.glob("*.json"))}
+          keep = [r for r in old.get("regions", []) if r["id"] not in new]
+          regions = sorted(keep + list(new.values()), key=lambda r: r["name"])
+          print(json.dumps({"format": 1, "snr": snr, "attribution": "© OpenStreetMap contributors, ODbL",
+                            "regions": regions}, ensure_ascii=False, indent=1))
+          EOF
+          cat catalog.json
+          gh release upload "$tag" catalog.json --clobber
+          # files the new catalog no longer names
+          python3 -c 'import json;print("\n".join(f["name"] for r in json.load(open("catalog.json"))["regions"] for f in r["files"]))' > keep.txt
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -v -x -F -f keep.txt | grep -v -x catalog.json \
+            | while read -r a; do gh release delete-asset "$tag" "$a" --yes; done || true
