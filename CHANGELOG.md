@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5] - 2026-12-12
+
 ### Added
 
 - Turn-by-turn navigation ("Losfahren"): the map follows and turns with the car, the next turn is shown large with
@@ -76,7 +78,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.4...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.5...HEAD
+[0.5]: https://github.com/engrin/sidenav/compare/v0.4...v0.5
 [0.4]: https://github.com/engrin/sidenav/compare/v0.3...v0.4
 [0.3]: https://github.com/engrin/sidenav/compare/v0.2...v0.3
 [0.2]: https://github.com/engrin/sidenav/compare/v0.1...v0.2
