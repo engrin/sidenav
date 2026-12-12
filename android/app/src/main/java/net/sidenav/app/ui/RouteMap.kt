@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -100,20 +101,27 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, modifier: Modifier = M
             map.uiSettings.isAttributionEnabled = false // shown below as text, always visible
             map.uiSettings.isRotateGesturesEnabled = false
             map.cameraPosition = CameraPosition.Builder().target(LatLng(dest.lat, dest.lon)).zoom(14.0).build()
-            map.setStyle(Style.Builder().fromJson(MapStyle.json(context, region))) { st ->
+            val builder = Style.Builder().fromJson(MapStyle.json(context, region))
+            poiIcons(context.resources.displayMetrics.density).forEach { (id, b) -> builder.withImage(id, b) }
+            map.setStyle(builder) { st ->
                 st.addSource(GeoJsonSource(ROUTE, EMPTY))
                 st.addSource(GeoJsonSource(DEST, EMPTY))
-                st.addLayer(LineLayer("route-casing", ROUTE).withProperties(
-                    lineColor("#0b0e13"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)))
-                st.addLayer(LineLayer("route-line", ROUTE).withProperties(
-                    lineColor("#3da5ff"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)))
+                // the route under the labels (street names stay readable on it), the destination and the car on top
+                val below = MapStyle.FIRST_LABEL.takeIf { st.getLayer(it) != null }
+                for (layer in listOf(
+                    LineLayer("route-casing", ROUTE).withProperties(
+                        lineColor("#0b0e13"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)),
+                    LineLayer("route-line", ROUTE).withProperties(
+                        lineColor("#3da5ff"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)),
+                )) if (below != null) st.addLayerBelow(layer, below) else st.addLayer(layer)
                 st.addLayer(CircleLayer("dest-point", DEST).withProperties(
                     circleColor("#ffb020"), circleRadius(8f), circleStrokeColor("#0b0e13"), circleStrokeWidth(3f)))
                 st.addImage(ME, arrowBitmap())
                 st.addSource(GeoJsonSource(ME, EMPTY))
                 st.addLayer(SymbolLayer(ME, ME).withProperties(
                     iconImage(ME), iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(true)))
+                    // always shown; labels make room for it
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(false)))
                 style = st
             }
         }
@@ -181,6 +189,60 @@ private fun arrowBitmap(): Bitmap {
     c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3DA5FF.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f; strokeJoin = Paint.Join.ROUND })
     return b
 }
+/**
+ * Icons for the driving-relevant POIs in the style (`poi-<kind>`): a white symbol on a slate rounded square, [d] the
+ * screen density (the bitmap's density makes it 22 dp).
+ */
+private fun poiIcons(d: Float): List<Pair<String, Bitmap>> {
+    fun icon(draw: Canvas.(Paint) -> Unit): Bitmap {
+        val n = (22 * d).toInt()
+        val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.scale(n / 24f, n / 24f) // drawn on a 24 × 24 grid
+        p.color = 0xFFEEF2F6.toInt()
+        c.drawRoundRect(0.5f, 0.5f, 23.5f, 23.5f, 5f, 5f, p)
+        p.color = 0xFF4A5665.toInt()
+        c.drawRoundRect(2f, 2f, 22f, 22f, 4f, 4f, p)
+        p.color = 0xFFFFFFFF.toInt()
+        c.draw(p)
+        return b
+    }
+    return listOf(
+        "poi-fuel" to icon { p ->
+            drawRoundRect(6f, 5f, 14f, 19f, 1.5f, 1.5f, p) // pump
+            p.color = 0xFF4A5665.toInt()
+            drawRect(7.5f, 7f, 12.5f, 10.5f, p) // its display
+            p.color = 0xFFFFFFFF.toInt()
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1.6f
+            drawPath(Path().apply { moveTo(14f, 9f); lineTo(17f, 11f); lineTo(17f, 16f); lineTo(18.5f, 16f); lineTo(18.5f, 9f) }, p) // hose
+        },
+        "poi-charging_station" to icon { p ->
+            drawPath(Path().apply {
+                moveTo(13.5f, 4f); lineTo(7f, 13.5f); lineTo(11.5f, 13.5f); lineTo(10.5f, 20f); lineTo(17f, 10.5f)
+                lineTo(12.5f, 10.5f); close()
+            }, p)
+        },
+        "poi-parking" to icon { p ->
+            p.typeface = Typeface.DEFAULT_BOLD
+            p.textSize = 17f
+            p.textAlign = Paint.Align.CENTER
+            drawText("P", 12f, 18f, p)
+        },
+        "poi-supermarket" to icon { p ->
+            drawPath(Path().apply { moveTo(5f, 7f); lineTo(19f, 7f); lineTo(17.5f, 14f); lineTo(7.5f, 14f); close() }, p) // basket
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1.5f
+            drawLine(3.5f, 5f, 7.5f, 15.5f, p) // handle side
+            drawLine(7.5f, 15.5f, 17.5f, 15.5f, p)
+            p.style = Paint.Style.FILL
+            drawCircle(9f, 18.5f, 1.6f, p)
+            drawCircle(16f, 18.5f, 1.6f, p)
+        },
+    )
+}
+
 private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
 
 private fun lineJson(pts: List<LatLon>): String {
@@ -196,6 +258,9 @@ private fun pointJson(p: LatLon): String =
 
 /** The dark driving style (assets/map/dark.json) pointed at the region's PMTiles file; without one, an empty map. */
 object MapStyle {
+    /** The lowest label layer; the route goes below it. */
+    const val FIRST_LABEL = "labels-roads-minor"
+
     fun json(c: Context, r: Region): String {
         val pm = r.pmtiles ?: return """{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"#11161d"}}]}"""
         val template = c.assets.open("map/dark.json").bufferedReader().use { it.readText() }

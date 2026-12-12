@@ -167,3 +167,8 @@ Third-party parts keep their own licences:
 - Rust crates used by router, search and bridge: MIT, Apache-2.0, BSD, Zlib or Unicode-3.0 (permissive).
 - Android app: AndroidX / Jetpack Compose (Apache-2.0), MapLibre Native (BSD-2-Clause). The app lists them under
   "Lizenzen".
+- Map labels: the Barlow font (SemiBold, Bold) by The Barlow Project Authors, [jpt/barlow](https://github.com/jpt/barlow),
+  SIL Open Font License 1.1. It is bundled as MapLibre glyphs (`android/app/src/main/assets/map/fonts`, Unicode
+  ranges 0-511 and 8192-8447 only), converted with `build_pbf_glyphs` from
+  [stadiamaps/sdf_font_tools](https://github.com/stadiamaps/sdf_font_tools) (BSD-3-Clause, not part of the app). The
+  map's POI icons are drawn by the app itself.
