@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes android/app/src/main/assets/licenses/third-party.txt (and agpl-3.0.txt, a copy of LICENSE): every library that ships in the APK, with its licence.
+"""Writes android/app/src/main/assets/licenses/third-party.txt (and agpl-3.0.txt, a copy of LICENSE): every library and font that ships in the APK, with its licence.
 
 Rust: the crates linked into libsidenav_bridge.so, with the licence files from each crate's source (grouped when the
 text is identical). Java/Kotlin: the release runtime classpath from Gradle, mapped to a licence by group; an unknown
@@ -94,7 +94,7 @@ def main():
     rust_parts = rust()
     java_parts = java()
     sep = "\n\n" + "=" * 60 + "\n\n"
-    lines = ["SideNav enthält die folgenden Bibliotheken. Ihre Lizenzen gelten für den jeweiligen Teil.",
+    lines = ["SideNav enthält die folgenden Bibliotheken und Schriften. Ihre Lizenzen gelten für den jeweiligen Teil.",
              "The texts of Apache-2.0 and the MapLibre licences follow at the end."]
     doc = "\n".join(lines) + sep
     doc += "JAVA / KOTLIN LIBRARIES" + sep
@@ -103,6 +103,7 @@ def main():
     lic_dir = REPO / "scripts/licenses"  # texts not found in the dependencies themselves
     doc += sep + "MAPLIBRE NATIVE" + sep + (lic_dir / "maplibre-LICENSE.md").read_text().strip()
     doc += sep + "MAPLIBRE NATIVE: THIRD-PARTY CODE" + sep + (lic_dir / "maplibre-LICENSES.core.md").read_text().strip()
+    doc += sep + "FONT: BARLOW (map labels, as glyphs in assets/map/fonts)" + sep + (lic_dir / "barlow-OFL.txt").read_text().strip()
     doc += sep + "APACHE LICENSE 2.0" + sep + (lic_dir / "apache-2.0.txt").read_text().strip() + "\n"
     OUT.write_text(doc)
     # the app ships SideNav's own licence too (AGPL: recipients get a copy of it)
