@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sidenav.app.ui.ArrivalScreen
 import net.sidenav.app.ui.CorrectionsScreen
@@ -72,6 +73,11 @@ class MainActivity : ComponentActivity() {
                     val nav by vm.nav.collectAsStateWithLifecycle()
                     val voiceOn by vm.voiceOn.collectAsStateWithLifecycle()
                     val voice by vm.voice.status.collectAsStateWithLifecycle()
+                    val mapDark by vm.mapDark.collectAsStateWithLifecycle()
+                    LifecycleStartEffect(Unit) {
+                        vm.startMapTheme()
+                        onStopOrDispose { vm.stopMapTheme() }
+                    }
                     // screens on top of the main flow: "licences", "maps", "corrections" or "voice"
                     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
                     // a region was installed or deleted: reopen the data
@@ -91,7 +97,7 @@ class MainActivity : ComponentActivity() {
                     val d0 = s.data
                     nav?.let { n ->
                         if (n.state?.arrived == true) ArrivalScreen(n, vm::stopNav)
-                        else if (d0 is Data.Ready) NavScreen(n, d0.region, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav)
+                        else if (d0 is Data.Ready) NavScreen(n, d0.region, mapDark, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav)
                         return@Surface
                     }
                     when (overlay) {
@@ -128,7 +134,7 @@ class MainActivity : ComponentActivity() {
                             if (s.routes.isEmpty()) {
                                 SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps) { overlay = it }
                             } else {
-                                RouteScreen(s, d.region, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) }, vm::back)
+                                RouteScreen(s, d.region, mapDark, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) }, vm::back)
                             }
                     }
                 }

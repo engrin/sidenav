@@ -45,6 +45,7 @@ import java.time.LocalTime
 fun RouteScreen(
     s: UiState,
     region: Region,
+    mapDark: Boolean,
     onOptimize: (Optimize) -> Unit,
     onStart: (simulate: Boolean) -> Unit,
     onBack: () -> Unit,
@@ -71,7 +72,7 @@ fun RouteScreen(
                     }
                 }
             } else {
-                RouteMap(region, route, dest.point, Modifier.fillMaxSize())
+                RouteMap(region, route, dest.point, mapDark, Modifier.fillMaxSize())
             }
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

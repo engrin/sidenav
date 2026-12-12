@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Map labels: street names, road numbers (A 96, B 11, St 2054), names of towns, villages and suburbs, and icons for
   petrol stations, charging stations, car parks and supermarkets. The route line stays visible under the labels.
+- A light map by day. The map turns dark by itself at dusk (worked out on the phone from the position and date), in
+  tunnels and car parks (the phone's light sensor, or no GPS while driving), and light again shortly after. The rest
+  of the app stays dark.
 
 ## [0.5] - 2026-12-12
 

@@ -60,6 +60,7 @@ private val BannerText = Color(0xFFCFE4F7)
 fun NavScreen(
     n: NavUi,
     region: Region,
+    mapDark: Boolean,
     voiceOn: Boolean,
     onVoice: (Boolean) -> Unit,
     onSpeedup: () -> Unit,
@@ -79,7 +80,7 @@ fun NavScreen(
     val st = n.state
     val follow = st?.let { Follow(it.snapped, it.bearing, it.speed) }
     Box(Modifier.fillMaxSize()) {
-        RouteMap(region, n.route, n.dest.point, Modifier.fillMaxSize(), follow)
+        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow)
 
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (st == null) {

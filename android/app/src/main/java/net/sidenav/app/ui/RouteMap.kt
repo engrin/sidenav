@@ -63,12 +63,12 @@ import org.maplibre.android.style.sources.GeoJsonSource
 data class Follow(val at: LatLon, val bearing: Double, val speed: Double)
 
 /**
- * The region's offline map (Protomaps PMTiles, if present) with the route and the destination on top. With [follow]
- * the map follows the car, turned to its direction and tilted, the car shown as an arrow; else it shows the whole
- * route.
+ * The region's offline map (Protomaps PMTiles, if present) with the route and the destination on top, [dark] or
+ * light. With [follow] the map follows the car, turned to its direction and tilted, the car shown as an arrow; else it
+ * shows the whole route.
  */
 @Composable
-fun RouteMap(region: Region, route: Route?, dest: LatLon, modifier: Modifier = Modifier, follow: Follow? = null) {
+fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifier: Modifier = Modifier, follow: Follow? = null) {
     val context = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(context)
@@ -76,6 +76,7 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, modifier: Modifier = M
         MapView(context).apply { onCreate(null) }
     }
     var style by remember { mutableStateOf<Style?>(null) }
+    var fitted by remember { mutableStateOf<Route?>(null) } // the route the camera was fitted to
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -101,7 +102,14 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, modifier: Modifier = M
             map.uiSettings.isAttributionEnabled = false // shown below as text, always visible
             map.uiSettings.isRotateGesturesEnabled = false
             map.cameraPosition = CameraPosition.Builder().target(LatLng(dest.lat, dest.lon)).zoom(14.0).build()
-            val builder = Style.Builder().fromJson(MapStyle.json(context, region))
+        }
+    }
+
+    // a new style (light / dark) drops the layers added here: they are added again, the camera stays
+    LaunchedEffect(region, dark) {
+        style = null // the old one is invalid once the new one loads
+        mapView.getMapAsync { map ->
+            val builder = Style.Builder().fromJson(MapStyle.json(context, region, dark))
             poiIcons(context.resources.displayMetrics.density).forEach { (id, b) -> builder.withImage(id, b) }
             map.setStyle(builder) { st ->
                 st.addSource(GeoJsonSource(ROUTE, EMPTY))
@@ -132,7 +140,8 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, modifier: Modifier = M
         st.getSourceAs<GeoJsonSource>(ROUTE)?.setGeoJson(route?.let { lineJson(it.geometry) } ?: EMPTY)
         st.getSourceAs<GeoJsonSource>(DEST)?.setGeoJson(pointJson(dest))
         val pts = route?.geometry.orEmpty()
-        if (follow == null && pts.size >= 2) {
+        if (follow == null && pts.size >= 2 && fitted != route) {
+            fitted = route
             val b = LatLngBounds.Builder()
             pts.forEach { b.include(LatLng(it.lat, it.lon)) }
             mapView.getMapAsync { it.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 80)) }
@@ -256,14 +265,14 @@ private fun pointJson(p: LatLon): String =
     JSONObject().put("type", "Feature").put("properties", JSONObject())
         .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(p.lon).put(p.lat))).toString()
 
-/** The dark driving style (assets/map/dark.json) pointed at the region's PMTiles file; without one, an empty map. */
+/** The driving style (assets/map/dark.json or light.json) pointed at the region's PMTiles file; without one, an empty map. */
 object MapStyle {
     /** The lowest label layer; the route goes below it. */
     const val FIRST_LABEL = "labels-roads-minor"
 
-    fun json(c: Context, r: Region): String {
-        val pm = r.pmtiles ?: return """{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"#11161d"}}]}"""
-        val template = c.assets.open("map/dark.json").bufferedReader().use { it.readText() }
+    fun json(c: Context, r: Region, dark: Boolean): String {
+        val pm = r.pmtiles ?: return """{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"${if (dark) "#11161d" else "#e2dfda"}"}}]}"""
+        val template = c.assets.open(if (dark) "map/dark.json" else "map/light.json").bufferedReader().use { it.readText() }
         return template.replace("{PMTILES}", "pmtiles://file://" + pm.absolutePath)
     }
 }
