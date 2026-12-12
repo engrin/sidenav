@@ -3,6 +3,10 @@ package net.sidenav.app
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -27,6 +31,7 @@ import net.sidenav.app.core.Navigator
 import net.sidenav.app.core.Route
 import net.sidenav.app.core.Voice
 import net.sidenav.app.core.LatLon
+import net.sidenav.app.core.MapTheme
 import net.sidenav.app.core.Optimize
 import net.sidenav.app.core.Place
 import net.sidenav.app.core.Region
@@ -117,6 +122,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var navJobs: List<Job> = emptyList()
     private var lastFixAt = 0L
     private var lastReroute = 0L
+
+    private val theme = MapTheme()
+    private val _mapDark = MutableStateFlow(theme.update(System.currentTimeMillis(), null, null, false))
+    /** The map's look: dark at night, in tunnels and while it is dark around the phone (core/MapTheme.kt). */
+    val mapDark: StateFlow<Boolean> = _mapDark
+    private var lux: Float? = null
+    private var themeJob: Job? = null
+    private val lightListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            lux = e.values[0]
+        }
+
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
 
     init {
         loadRegion()
@@ -323,6 +342,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- light or dark map, while the app is in front
+
+    /** Follows the light sensor (if the phone has one), GPS loss while driving and the time of day. */
+    fun startMapTheme() {
+        val sm = getApplication<Application>().getSystemService(SensorManager::class.java)
+        sm?.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sm.registerListener(lightListener, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        themeJob?.cancel()
+        themeJob = viewModelScope.launch {
+            while (true) {
+                val s = _state.value
+                // the tunnel: no GPS while driving (the light sensor usually notices first)
+                val tunnel = _nav.value?.gpsLost == true
+                _mapDark.value = theme.update(System.currentTimeMillis(), s.position ?: s.destination?.point, lux, tunnel)
+                delay(1000)
+            }
+        }
+    }
+
+    fun stopMapTheme() {
+        themeJob?.cancel()
+        getApplication<Application>().getSystemService(SensorManager::class.java)?.unregisterListener(lightListener)
+        lux = null
+    }
+
     // ---- corrections (corrections.toml): load from a web address or edit on the phone
 
     /** Reads the saved file when the Korrekturen screen opens. */
@@ -451,6 +494,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         stopNav()
+        stopMapTheme()
         voice.shutdown()
         getApplication<Application>().getSystemService(LocationManager::class.java)?.removeUpdates(listener)
         engine?.close()
