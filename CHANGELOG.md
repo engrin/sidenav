@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Arbeit" or your own). Favourites are listed above the recent destinations and can be renamed or removed.
   Destinations outside the installed map are shown greyed.
 
+### Fixed
+
+- Route instructions: no more "Geradeaus weiterfahren" where a road only changes its name, and no extra
+  instruction where the road just bends at a junction (for example right after a turn).
+
 ## [0.6] - 2026-12-13
 
 ### Added
