@@ -3,7 +3,7 @@
 //! ("auf die …straße", "auf den …platz"; unknown: no article). The app puts the timing in front ("In 300 Metern",
 //! "Jetzt") and starts the sentence with a capital letter.
 
-use crate::guide::{Kind, Modifier};
+use crate::guide::{Kind, Modifier, Step};
 
 /// Number words up to 9999 ("sechsundneunzig", "zweitausendvierundfünfzig"); larger numbers stay digits.
 pub fn number(n: u32) -> String {
@@ -66,7 +66,13 @@ pub fn road_ref(r: &str) -> String {
         .map(|w| match w {
             "St" => "Staatsstraße".to_string(),
             _ if w.chars().all(|c| c.is_ascii_digit()) => w.parse().map(number).unwrap_or_else(|_| w.to_string()),
-            _ if w.len() > 1 && w.chars().all(|c| c.is_ascii_uppercase()) => {
+            // "B 2R" (Mittlerer Ring) → "B zwei R", "B 15a" → "B fünfzehn a"
+            _ if w.starts_with(|c: char| c.is_ascii_digit()) && w.trim_start_matches(|c: char| c.is_ascii_digit()).chars().all(|c| c.is_ascii_alphabetic()) => {
+                let letters = w.trim_start_matches(|c: char| c.is_ascii_digit());
+                let n: u32 = w[..w.len() - letters.len()].parse().unwrap_or(0);
+                format!("{} {}", number(n), letters.chars().map(String::from).collect::<Vec<_>>().join(" "))
+            }
+            _ if w.chars().count() > 1 && w.chars().all(|c| c.is_uppercase()) => {
                 w.chars().map(String::from).collect::<Vec<_>>().join(" ")
             }
             _ => w.to_string(),
@@ -103,30 +109,53 @@ enum Gender {
     Feminine,
     /// den / dem
     Masculine,
-    /// no article: unknown, or the name starts with a preposition or article ("Am Anger", "Zum Moos")
+    /// das / dem
+    Neuter,
+    /// unknown, or the name starts with a preposition or article ("Am Anger", "Zum Moos"): spoken with "Straße" in
+    /// front ("auf die Straße Am Anger")
     None,
 }
 
-fn gender(name: &str) -> Gender {
+/// Whether a street name starts with a preposition or article ("Am Anger", "Zum Moos", "An der Point"): such a
+/// name takes no article of its own ("auf die Straße Am Anger").
+pub fn starts_with_preposition(name: &str) -> bool {
     let first = name.split([' ', '-']).next().unwrap_or("").to_lowercase();
-    if matches!(
+    matches!(
         first.as_str(),
         "am" | "an" | "auf" | "im" | "in" | "zum" | "zur" | "beim" | "bei" | "hinter" | "unter" | "über" | "vor"
             | "der" | "die" | "das" | "den" | "dem"
-    ) {
+    )
+}
+
+fn gender(name: &str) -> Gender {
+    if starts_with_preposition(name) {
         return Gender::None;
     }
-    let last = name.rsplit([' ', '-']).next().unwrap_or("").to_lowercase();
-    const FEM: [&str; 10] = ["straße", "gasse", "allee", "chaussee", "brücke", "promenade", "steige", "auffahrt", "zeile", "achse"];
-    const MASC: [&str; 14] = [
-        "platz", "ring", "weg", "damm", "steig", "graben", "markt", "berg", "anger", "wall", "kai", "gürtel", "pfad", "hof",
+    const FEM: [&str; 19] = [
+        "straße", "autobahn", "gasse", "allee", "chaussee", "brücke", "promenade", "steige", "auffahrt", "zufahrt", "zeile", "achse",
+        "leite", "leiten", "halde", "lände", "umgehung", "tangente", "spange",
     ];
-    if FEM.iter().any(|s| last.ends_with(s)) {
-        Gender::Feminine
-    } else if MASC.iter().any(|s| last.ends_with(s)) {
-        Gender::Masculine
-    } else {
-        Gender::None
+    const MASC: [&str; 22] = [
+        "platz", "ring", "weg", "damm", "steig", "graben", "markt", "berg", "anger", "wall", "kai", "gürtel", "pfad", "hof",
+        "winkel", "bogen", "steg", "hang", "rain", "grund", "tunnel", "kreisel",
+    ];
+    const NEUT: [&str; 6] = ["feld", "straßl", "gässchen", "gäßchen", "ufer", "eck"];
+    let of = |w: &str| {
+        let w = w.to_lowercase();
+        if FEM.iter().any(|s| w.ends_with(s)) {
+            Gender::Feminine
+        } else if MASC.iter().any(|s| w.ends_with(s)) {
+            Gender::Masculine
+        } else if NEUT.iter().any(|s| w.ends_with(s)) {
+            Gender::Neuter
+        } else {
+            Gender::None
+        }
+    };
+    // the last word decides ("Landsberger Straße"), else the first ("Ortsumgehung Garching", "Weg im Esterholz")
+    match of(name.rsplit([' ', '-']).next().unwrap_or("")) {
+        Gender::None => of(name.split([' ', '-']).next().unwrap_or("")),
+        g => g,
     }
 }
 
@@ -146,12 +175,7 @@ fn spoken(label: &str) -> Spoken {
     if label.is_empty() {
         return Spoken { acc: String::new(), dat: String::new() };
     }
-    let (name, r) = match label.rsplit_once(" (") {
-        Some((n, r)) if r.ends_with(')') => (n, &r[..r.len() - 1]),
-        _ => ("", label),
-    };
-    // a label without parentheses is a name, unless it looks like a road number ("B 11", "St 2054")
-    let (name, r) = if name.is_empty() && !is_ref(r) { (r, "") } else { (name, r) };
+    let (name, r) = split_label(label);
     if name.is_empty() {
         // road numbers: A (Autobahn), B (Bundesstraße), St (Staatsstraße), K (Kreisstraße) are all feminine
         let s = road_ref(r);
@@ -162,9 +186,32 @@ fn spoken(label: &str) -> Spoken {
     let (a, d) = match gender(&n) {
         Gender::Feminine => ("die ", "der "),
         Gender::Masculine => ("den ", "dem "),
-        Gender::None => ("", ""),
+        Gender::Neuter => ("das ", "dem "),
+        Gender::None => ("die Straße ", "der Straße "),
     };
     Spoken { acc: format!("auf {a}{n}{tail}"), dat: format!("auf {d}{n}{tail}") }
+}
+
+/// Name and road number of a router label: "Plinganserstraße (B 11)" → ("Plinganserstraße", "B 11"), "B 11" →
+/// ("", "B 11"), "Am Anger" → ("Am Anger", "").
+fn split_label(label: &str) -> (&str, &str) {
+    let (name, r) = match label.rsplit_once(" (") {
+        Some((n, r)) if r.ends_with(')') => (n, &r[..r.len() - 1]),
+        _ => ("", label),
+    };
+    // a label without parentheses is a name, unless it looks like a road number ("B 11", "St 2054")
+    if name.is_empty() && !is_ref(r) { (r, "") } else { (name, r) }
+}
+
+/// Whether the road after a step is the one driven before it: the same name, or without a name the same (first)
+/// road number. "Links halten" on the A 96 stays on it; so does a fork from "Garmischer Straße (B 2R)" onto "B 2R".
+pub fn stays_on(from: &str, to: &str) -> bool {
+    if to.is_empty() || to.starts_with(crate::guide::TOWARD) {
+        return false;
+    }
+    let ((fname, fref), (tname, tref)) = (split_label(from), split_label(to));
+    let first = |r: &str| r.split(';').next().unwrap_or("").trim().to_string();
+    if tname.is_empty() { !tref.is_empty() && first(tref) == first(fref) } else { tname == fname }
 }
 
 /// A label for "Richtung …": name and number as spoken, without article.
@@ -176,12 +223,12 @@ fn spoken_label(label: &str) -> String {
     }
 }
 
-/// "B 11", "St 2054", "A 96;E 52": letters, a space, digits.
+/// "B 11", "St 2054", "A 96;E 52", "MÜ 22": letters, a space, digits.
 fn is_ref(s: &str) -> bool {
     let first = s.split(';').next().unwrap_or("");
     let mut parts = first.split(' ');
     matches!((parts.next(), parts.next(), parts.next()), (Some(a), Some(b), None)
-        if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphabetic()) && a.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        if !a.is_empty() && a.chars().all(|c| c.is_alphabetic()) && a.chars().next().is_some_and(|c| c.is_uppercase())
             && !b.is_empty() && b.chars().all(|c| c.is_ascii_alphanumeric()) && b.chars().next().is_some_and(|c| c.is_ascii_digit()))
 }
 
@@ -192,11 +239,22 @@ fn join(verb: &str, road: &str) -> String {
 /// The phrase for a step, lower case, without timing: `(full, short)`. Full: "links abbiegen auf die
 /// Plinganserstraße, B elf". Short, for "Danach …": "links abbiegen". Arrive steps give empty phrases (the app
 /// words the destination side itself); depart gives "fahren Sie Richtung Südosten auf der …".
-pub fn phrase(kind: Kind, m: Option<Modifier>, road: &str, exit: Option<u32>, compass: &str) -> (String, String) {
+pub fn phrase(st: &Step, compass: &str) -> (String, String) {
     use Modifier::*;
-    let s = spoken(road);
-    let short = match kind {
+    let (kind, m) = (st.kind, st.modifier);
+    let s = spoken(&st.road);
+    let uturn = m == Some(Uturn);
+    let short: String = match kind {
+        Kind::Depart if uturn => {
+            // started facing the other way: turn round first, wherever that is possible
+            let go = join(&format!("fahren Sie Richtung {compass}"), &s.dat);
+            return (format!("wenn möglich bitte wenden, dann {go}"), "wenn möglich bitte wenden".into());
+        }
         Kind::Depart => format!("fahren Sie Richtung {compass}"),
+        // the road after a U-turn is the one you came on: no name
+        Kind::Uturn if st.dead_end => return ("am Straßenende wenden".into(), "am Straßenende wenden".into()),
+        Kind::Uturn => return ("bitte wenden".into(), "bitte wenden".into()),
+        Kind::Turn | Kind::Continue if uturn => return ("wenden".into(), "wenden".into()),
         Kind::Turn | Kind::Continue => match m.unwrap_or(Straight) {
             Straight => "geradeaus weiter".into(),
             SlightRight => "leicht rechts abbiegen".into(),
@@ -205,24 +263,42 @@ pub fn phrase(kind: Kind, m: Option<Modifier>, road: &str, exit: Option<u32>, co
             SlightLeft => "leicht links abbiegen".into(),
             Left => "links abbiegen".into(),
             SharpLeft => "scharf links abbiegen".into(),
-            Uturn => "wenden".into(),
+            Uturn => unreachable!(),
         },
         Kind::Fork => match m {
             Some(SlightLeft | Left | SharpLeft) => "links halten".into(),
             _ => "rechts halten".into(),
         },
-        Kind::OffRamp => "die Ausfahrt nehmen".into(),
+        Kind::OffRamp => {
+            // "die Ausfahrt Richtung Ammerseestraße nehmen", not "die Ausfahrt nehmen auf die Ammerseestraße"
+            let to = st.road.strip_prefix(crate::guide::TOWARD).unwrap_or(&st.road);
+            let full = if to.is_empty() { "die Ausfahrt nehmen".into() } else { verb_last(&format!("die Ausfahrt Richtung {}", spoken_label(to)), "nehmen") };
+            return (full, "die Ausfahrt nehmen".into());
+        }
         Kind::Merge => "auffahren".into(),
-        Kind::Uturn => "bitte wenden".into(),
-        Kind::Roundabout => format!("im Kreisverkehr die {} Ausfahrt nehmen", ordinal(exit.unwrap_or(1))),
+        Kind::Roundabout => {
+            // "im Kreisverkehr die zweite Ausfahrt auf die Landsberger Straße nehmen"
+            let exit = format!("im Kreisverkehr die {} Ausfahrt", ordinal(st.exit.unwrap_or(1)));
+            return (verb_last(&join(&exit, &s.acc), "nehmen"), format!("{exit} nehmen"));
+        }
         Kind::Arrive => return (String::new(), String::new()),
     };
+    // keeping to the road: "links halten und auf der A sechsundneunzig bleiben"
+    if matches!(kind, Kind::Turn | Kind::Fork) && stays_on(&st.from_road, &st.road) {
+        return (format!("{short} und {} bleiben", s.dat), short);
+    }
     // driving on a road takes the dative ("weiter auf der …"), turning onto one the accusative ("auf die …")
     let on = match (kind, m) {
         (Kind::Depart, _) | (Kind::Turn | Kind::Continue, Some(Straight) | None) => &s.dat,
         _ => &s.acc,
     };
     (join(&short, on), short)
+}
+
+/// Puts the verb at the end, closing an apposition with a comma: "die Ausfahrt Richtung Garmischer Straße, B zwei R,
+/// nehmen".
+fn verb_last(head: &str, verb: &str) -> String {
+    if head.contains(", ") { format!("{head}, {verb}") } else { format!("{head} {verb}") }
 }
 
 #[cfg(test)]
@@ -251,25 +327,105 @@ mod tests {
         assert_eq!(road_ref("St 2054"), "Staatsstraße zweitausendvierundfünfzig");
         assert_eq!(road_ref("FFB 12"), "F F B zwölf");
         assert_eq!(road_ref("A 96;E 54"), "A sechsundneunzig");
+        assert_eq!(road_ref("B 2R"), "B zwei R");
+        assert_eq!(road_ref("B 15a"), "B fünfzehn a");
         assert_eq!(street_name("Plinganserstr."), "Plinganserstraße");
         assert_eq!(street_name("St.-Martin-Platz"), "Sankt-Martin-Platz");
         assert_eq!(street_name("Landsberger Str."), "Landsberger Straße");
     }
 
+    fn st(kind: Kind, m: Option<Modifier>, road: &str, exit: Option<u32>) -> Step {
+        Step {
+            kind,
+            modifier: m,
+            road: road.into(),
+            exit,
+            location: crate::P::new(48.0, 11.0),
+            at_m: 0.0,
+            distance_m: 0.0,
+            bearing_before: 0.0,
+            bearing_after: 0.0,
+            text: String::new(),
+            say: String::new(),
+            say_short: String::new(),
+            from_road: String::new(),
+            bend: false,
+            dead_end: false,
+        }
+    }
+
     #[test]
     fn phrases() {
-        let p = |k, m, road: &str, exit| phrase(k, m, road, exit, "Südosten").0;
+        let p = |k, m, road: &str, exit| phrase(&st(k, m, road, exit), "Südosten").0;
         assert_eq!(p(Kind::Turn, Some(Modifier::Left), "Plinganserstraße (B 11)", None), "links abbiegen auf die Plinganserstraße, B elf");
         assert_eq!(p(Kind::Turn, Some(Modifier::SlightRight), "Sankt-Martin-Platz (St 2054)", None),
             "leicht rechts abbiegen auf den Sankt-Martin-Platz, Staatsstraße zweitausendvierundfünfzig");
         assert_eq!(p(Kind::Continue, Some(Modifier::Straight), "St 2054", None), "geradeaus weiter auf der Staatsstraße zweitausendvierundfünfzig");
-        assert_eq!(p(Kind::Roundabout, None, "→ A 96", Some(1)), "im Kreisverkehr die erste Ausfahrt nehmen Richtung A sechsundneunzig");
-        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Am Anger", None), "rechts abbiegen auf Am Anger");
-        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Moosach", None), "rechts abbiegen auf Moosach");
+        assert_eq!(p(Kind::Roundabout, None, "→ A 96", Some(1)), "im Kreisverkehr die erste Ausfahrt Richtung A sechsundneunzig nehmen");
         assert_eq!(p(Kind::Turn, Some(Modifier::Right), "", None), "rechts abbiegen");
         assert_eq!(p(Kind::Depart, None, "Saarburgstraße", None), "fahren Sie Richtung Südosten auf der Saarburgstraße");
         assert_eq!(p(Kind::Fork, Some(Modifier::SlightLeft), "→ München", None), "links halten Richtung München");
-        assert_eq!(phrase(Kind::Turn, Some(Modifier::Left), "Plinganserstraße", None, "").1, "links abbiegen");
+        assert_eq!(phrase(&st(Kind::Turn, Some(Modifier::Left), "Plinganserstraße", None), "").1, "links abbiegen");
         assert_eq!(p(Kind::Arrive, None, "Staffelseestraße", None), "");
+    }
+
+    #[test]
+    fn names_without_article() {
+        // Penzing said "rechts abbiegen auf Am Anger"
+        let p = |k, m, road: &str| phrase(&st(k, m, road, None), "Süden").0;
+        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Am Anger"), "rechts abbiegen auf die Straße Am Anger");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Left), "An der Point"), "links abbiegen auf die Straße An der Point");
+        assert_eq!(p(Kind::Depart, None, "Zum Moos"), "fahren Sie Richtung Süden auf der Straße Zum Moos");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Moosach"), "rechts abbiegen auf die Straße Moosach");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Sonnenleite"), "rechts abbiegen auf die Sonnenleite");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Kirchenwinkel"), "rechts abbiegen auf den Kirchenwinkel");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Ortsumgehung Garching"), "rechts abbiegen auf die Ortsumgehung Garching");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Right), "Weg im Esterholz"), "rechts abbiegen auf den Weg im Esterholz");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Left), "Finsinger Feld"), "links abbiegen auf das Finsinger Feld");
+        assert_eq!(p(Kind::Turn, Some(Modifier::Left), "MÜ 22"), "links abbiegen auf die M Ü zweiundzwanzig");
+    }
+
+    #[test]
+    fn exits_put_the_verb_last() {
+        // Penzing said "die Ausfahrt nehmen auf die Ammerseestraße"
+        let p = |k, road: &str, exit| phrase(&st(k, Some(Modifier::SlightRight), road, exit), "Süden");
+        assert_eq!(p(Kind::OffRamp, "Ammerseestraße", None), ("die Ausfahrt Richtung Ammerseestraße nehmen".into(), "die Ausfahrt nehmen".into()));
+        assert_eq!(p(Kind::OffRamp, "→ Garmischer Straße (B 2R)", None).0, "die Ausfahrt Richtung Garmischer Straße, B zwei R, nehmen");
+        assert_eq!(p(Kind::OffRamp, "", None).0, "die Ausfahrt nehmen");
+        assert_eq!(p(Kind::Roundabout, "Landsberger Straße (St 2054)", Some(2)),
+            ("im Kreisverkehr die zweite Ausfahrt auf die Landsberger Straße, Staatsstraße zweitausendvierundfünfzig, nehmen".into(),
+             "im Kreisverkehr die zweite Ausfahrt nehmen".into()));
+        assert_eq!(p(Kind::Roundabout, "", Some(3)).0, "im Kreisverkehr die dritte Ausfahrt nehmen");
+    }
+
+    #[test]
+    fn staying_on_the_road() {
+        let p = |k, m, from: &str, road: &str| {
+            let mut s = st(k, Some(m), road, None);
+            s.from_road = from.into();
+            phrase(&s, "Osten")
+        };
+        assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "A 96", "A 96"), ("links halten und auf der A sechsundneunzig bleiben".into(), "links halten".into()));
+        assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "Garmischer Straße (B 2R)", "B 2R").0, "links halten und auf der B zwei R bleiben");
+        assert_eq!(p(Kind::Turn, Modifier::Right, "Hauptstraße", "Hauptstraße").0, "rechts abbiegen und auf der Hauptstraße bleiben");
+        assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "B 2R", "Brudermühlstraße (B 2R;B 11)").0, "links halten auf die Brudermühlstraße, B zwei R");
+        assert_eq!(p(Kind::Fork, Modifier::SlightRight, "A 96", "→ A 99").0, "rechts halten Richtung A neunundneunzig");
+        assert!(stays_on("Plinganserstraße (B 11)", "Plinganserstraße (B 11)"));
+        assert!(!stays_on("", "B 11"));
+    }
+
+    #[test]
+    fn turning_round() {
+        let mut s = st(Kind::Uturn, Some(Modifier::Uturn), "Staffelseestraße", None);
+        s.dead_end = true;
+        assert_eq!(phrase(&s, ""), ("am Straßenende wenden".into(), "am Straßenende wenden".into()));
+        s.dead_end = false;
+        assert_eq!(phrase(&s, "").0, "bitte wenden");
+        // two quick left turns through a gap in the central reservation
+        assert_eq!(phrase(&st(Kind::Turn, Some(Modifier::Uturn), "Leopoldstraße", None), "").0, "wenden");
+        // the route starts facing the other way
+        let d = st(Kind::Depart, Some(Modifier::Uturn), "Saarburgstraße", None);
+        assert_eq!(phrase(&d, "Nordwesten"),
+            ("wenn möglich bitte wenden, dann fahren Sie Richtung Nordwesten auf der Saarburgstraße".into(), "wenn möglich bitte wenden".into()));
     }
 }

@@ -83,7 +83,7 @@ pub struct Step {
     pub say: String,
     /// The same without the road, for "Danach …" ("links abbiegen").
     pub say_short: String,
-    /// Road driven before this step, to tell "stay on the A 96" from "onto the A 96".
+    /// Road of the step before, the one the driver was told about last: tells "stay on the A 96" from "onto the A 96".
     #[serde(skip)]
     pub from_road: String,
     /// No decision here: the road bends (keeping its name, or only changing it when going nearly straight) and every
@@ -119,7 +119,7 @@ const BEND_MARGIN_DEG: f64 = 45.0;
 /// carriageways, then left" is one left turn, judged by the total angle from before the first to after the second.
 /// When the total is nearly straight and the street stays the same, the second step is only a bend and is dropped.
 /// Two different streets with a nearly straight total (right, then at once left) stay two steps.
-fn merge_close_steps(steps: &mut Vec<Step>, lang: Lang) {
+fn merge_close_steps(steps: &mut Vec<Step>) {
     let joinable = |k: Kind| matches!(k, Kind::Turn | Kind::Continue | Kind::Fork);
     let mut i = 1; // steps[0] is the departure
     while i + 1 < steps.len() {
@@ -135,7 +135,6 @@ fn merge_close_steps(steps: &mut Vec<Step>, lang: Lang) {
             let s = &mut steps[i];
             s.kind = Kind::Turn;
             s.modifier = Some(m);
-            s.text = text(Kind::Turn, Some(m), &road, None, None, ba, lang);
             s.road = road;
             s.bearing_after = ba;
             s.bend = false; // a turn in total, even when the first part was only a bend
@@ -216,74 +215,109 @@ fn compass(b: f64, lang: Lang) -> &'static str {
     }
 }
 
-fn text(kind: Kind, m: Option<Modifier>, road: &str, exit: Option<u32>, side: Option<Side>, bearing: f64, lang: Lang) -> String {
+/// The written instruction for a step; `side` is the destination side for the arrival.
+fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
     use Modifier::*;
+    let (kind, m, road) = (st.kind, st.modifier, st.road.as_str());
+    let stays = matches!(kind, Kind::Turn | Kind::Fork) && crate::speech::stays_on(&st.from_road, road);
+    let uturn = m == Some(Uturn);
     // a ramp has no name of its own: it is described by the road it leads to ("Richtung A 96")
-    let (on_de, on_en) = match road.strip_prefix(TOWARD) {
+    let toward = road.strip_prefix(TOWARD);
+    let (on_de, on_en) = match toward {
         Some(t) => (format!(" Richtung {t}"), format!(" toward {t}")),
         None if road.is_empty() => (String::new(), String::new()),
+        // "Am Anger", "Zum Moos": a name that starts with a preposition needs "Straße" in front
+        None if crate::speech::starts_with_preposition(road) => (format!(" auf die Straße {road}"), format!(" onto {road}")),
         None => (format!(" auf {road}"), format!(" onto {road}")),
     };
+    let dir = compass(st.bearing_after, lang);
     match lang {
-        Lang::De => match kind {
-            Kind::Depart => format!("Fahren Sie Richtung {}{}", compass(bearing, lang), on_de),
-            Kind::Turn | Kind::Continue => match m.unwrap_or(Straight) {
-                Straight => format!("Geradeaus weiterfahren{on_de}"),
-                SlightRight => format!("Leicht rechts abbiegen{on_de}"),
-                Right => format!("Rechts abbiegen{on_de}"),
-                SharpRight => format!("Scharf rechts abbiegen{on_de}"),
-                SlightLeft => format!("Leicht links abbiegen{on_de}"),
-                Left => format!("Links abbiegen{on_de}"),
-                SharpLeft => format!("Scharf links abbiegen{on_de}"),
-                Uturn => format!("Wenden{on_de}"),
-            },
-            Kind::Fork => match m {
-                Some(SlightLeft | Left | SharpLeft) => format!("Links halten{on_de}"),
-                _ => format!("Rechts halten{on_de}"),
-            },
-            Kind::OffRamp => format!("Ausfahrt nehmen{on_de}"),
-            Kind::Merge => format!("Auffahren{on_de}"),
-            Kind::Uturn => format!("Bitte wenden{on_de}"),
-            Kind::Roundabout => format!("Im Kreisverkehr die {}. Ausfahrt nehmen{}", exit.unwrap_or(1), on_de),
-            Kind::Arrive => match side {
-                Some(Side::Right) => "Sie haben Ihr Ziel erreicht. Es befindet sich rechts.".into(),
-                Some(Side::Left) => "Sie haben Ihr Ziel erreicht. Es befindet sich links.".into(),
-                _ => "Sie haben Ihr Ziel erreicht.".into(),
-            },
-        },
-        Lang::En => match kind {
-            Kind::Depart => {
-                let on = if road.is_empty() { String::new() } else { format!(" on {road}") };
-                format!("Head {}{}", compass(bearing, lang), on)
+        Lang::De => {
+            let verb = match kind {
+                Kind::Depart if uturn => return format!("Wenn möglich bitte wenden, dann fahren Sie Richtung {dir}{on_de}"),
+                Kind::Depart => return format!("Fahren Sie Richtung {dir}{on_de}"),
+                Kind::Uturn if st.dead_end => return "Am Straßenende wenden".into(),
+                Kind::Uturn => return "Bitte wenden".into(),
+                Kind::Turn | Kind::Continue if uturn => return "Wenden".into(),
+                Kind::OffRamp => {
+                    let to = toward.unwrap_or(road);
+                    return if to.is_empty() { "Ausfahrt nehmen".into() } else { format!("Ausfahrt Richtung {to} nehmen") };
+                }
+                Kind::Roundabout => return format!("Im Kreisverkehr die {}. Ausfahrt{on_de} nehmen", st.exit.unwrap_or(1)),
+                Kind::Arrive => {
+                    return match side {
+                        Some(Side::Right) => "Sie haben Ihr Ziel erreicht. Es befindet sich rechts.".into(),
+                        Some(Side::Left) => "Sie haben Ihr Ziel erreicht. Es befindet sich links.".into(),
+                        _ => "Sie haben Ihr Ziel erreicht.".into(),
+                    }
+                }
+                Kind::Turn | Kind::Continue => match m.unwrap_or(Straight) {
+                    Straight => "Geradeaus weiterfahren",
+                    SlightRight => "Leicht rechts abbiegen",
+                    Right => "Rechts abbiegen",
+                    SharpRight => "Scharf rechts abbiegen",
+                    SlightLeft => "Leicht links abbiegen",
+                    Left => "Links abbiegen",
+                    SharpLeft => "Scharf links abbiegen",
+                    Uturn => unreachable!(),
+                },
+                Kind::Fork => match m {
+                    Some(SlightLeft | Left | SharpLeft) => "Links halten",
+                    _ => "Rechts halten",
+                },
+                Kind::Merge => "Auffahren",
+            };
+            if stays {
+                format!("{verb}, weiter{on_de}")
+            } else {
+                format!("{verb}{on_de}")
             }
-            Kind::Turn | Kind::Continue => match m.unwrap_or(Straight) {
-                Straight => format!("Continue straight{on_en}"),
-                SlightRight => format!("Turn slightly right{on_en}"),
-                Right => format!("Turn right{on_en}"),
-                SharpRight => format!("Turn sharply right{on_en}"),
-                SlightLeft => format!("Turn slightly left{on_en}"),
-                Left => format!("Turn left{on_en}"),
-                SharpLeft => format!("Turn sharply left{on_en}"),
-                Uturn => format!("Make a U-turn{on_en}"),
-            },
-            Kind::Fork => match m {
-                Some(SlightLeft | Left | SharpLeft) => format!("Keep left{on_en}"),
-                _ => format!("Keep right{on_en}"),
-            },
-            Kind::OffRamp => format!("Take the exit{on_en}"),
-            Kind::Merge => format!("Merge{on_en}"),
-            Kind::Uturn => format!("Make a U-turn{on_en}"),
-            Kind::Roundabout => {
-                let n = exit.unwrap_or(1);
-                let sfx = match n { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
-                format!("At the roundabout, take the {n}{sfx} exit{on_en}")
+        }
+        Lang::En => {
+            let verb = match kind {
+                Kind::Depart => {
+                    let on = if road.is_empty() { String::new() } else { format!(" on {road}") };
+                    let then = if uturn { "Turn around, then head" } else { "Head" };
+                    return format!("{then} {dir}{on}");
+                }
+                Kind::Uturn if st.dead_end => return "Make a U-turn at the end of the road".into(),
+                Kind::Uturn => return "Make a U-turn".into(),
+                Kind::Turn | Kind::Continue if uturn => return "Make a U-turn".into(),
+                Kind::Roundabout => {
+                    let n = st.exit.unwrap_or(1);
+                    let sfx = match n { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
+                    return format!("At the roundabout, take the {n}{sfx} exit{on_en}");
+                }
+                Kind::Arrive => {
+                    return match side {
+                        Some(Side::Right) => "You have arrived. Your destination is on the right.".into(),
+                        Some(Side::Left) => "You have arrived. Your destination is on the left.".into(),
+                        _ => "You have arrived at your destination.".into(),
+                    }
+                }
+                Kind::Turn | Kind::Continue => match m.unwrap_or(Straight) {
+                    Straight => "Continue straight",
+                    SlightRight => "Turn slightly right",
+                    Right => "Turn right",
+                    SharpRight => "Turn sharply right",
+                    SlightLeft => "Turn slightly left",
+                    Left => "Turn left",
+                    SharpLeft => "Turn sharply left",
+                    Uturn => unreachable!(),
+                },
+                Kind::Fork => match m {
+                    Some(SlightLeft | Left | SharpLeft) => "Keep left",
+                    _ => "Keep right",
+                },
+                Kind::OffRamp => "Take the exit",
+                Kind::Merge => "Merge",
+            };
+            if stays {
+                format!("{verb} to stay on {road}")
+            } else {
+                format!("{verb}{on_en}")
             }
-            Kind::Arrive => match side {
-                Some(Side::Right) => "You have arrived. Your destination is on the right.".into(),
-                Some(Side::Left) => "You have arrived. Your destination is on the left.".into(),
-                _ => "You have arrived at your destination.".into(),
-            },
-        },
+        }
     }
 }
 
@@ -315,8 +349,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
 
     let first_bearing = geometry.windows(2).find(|w| dist(w[0], w[1]) > 0.5).map(|w| bearing(w[0], w[1])).unwrap_or(0.0);
     let mut steps: Vec<Step> = Vec::new();
-    let mk = |kind, m, road: String, exit, loc, at, bb, ba, side, from_road: String| {
-        let t = text(kind, m, &road, exit, side, ba, lang);
+    let mk = |kind, m, road: String, exit, loc, at, bb, ba| {
         Step {
             kind,
             modifier: m,
@@ -327,15 +360,17 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
             distance_m: 0.0,
             bearing_before: bb,
             bearing_after: ba,
-            text: t,
+            text: String::new(),
             say: String::new(),
             say_short: String::new(),
-            from_road,
+            from_road: String::new(),
             bend: false,
             dead_end: false,
         }
     };
-    steps.push(mk(Kind::Depart, None, label_at(g, &path.dedges, 0), None, path.start.point, 0.0, 0.0, first_bearing, None, String::new()));
+    // starting against the heading or on the wrong side of the road: "Wenn möglich bitte wenden, dann …"
+    let start_m = path.start_turnaround.then_some(Modifier::Uturn);
+    steps.push(mk(Kind::Depart, start_m, label_at(g, &path.dedges, 0), None, path.start.point, 0.0, 0.0, first_bearing));
 
     let mut at = 0.0;
     let mut roundabout: Option<(usize, u32)> = None; // (index of entry step, exits passed)
@@ -354,7 +389,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         if ia.roundabout || ib.roundabout {
             match (ia.roundabout, ib.roundabout) {
                 (false, true) => {
-                    steps.push(mk(Kind::Roundabout, Some(modifier(angle)), String::new(), Some(0), loc, at, bb, ba, None, road_label(g, a)));
+                    steps.push(mk(Kind::Roundabout, Some(modifier(angle)), String::new(), Some(0), loc, at, bb, ba));
                     roundabout = Some((steps.len() - 1, 0));
                 }
                 (true, true) => {
@@ -370,10 +405,9 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                         s.exit = Some(n + 1);
                         s.road = label.clone();
                         s.bearing_after = ba;
-                        s.text = text(Kind::Roundabout, None, &label, s.exit, None, ba, lang);
                     } else {
                         // the route started inside the roundabout
-                        steps.push(mk(Kind::Turn, Some(modifier(angle)), label, None, loc, at, bb, ba, None, road_label(g, a)));
+                        steps.push(mk(Kind::Turn, Some(modifier(angle)), label, None, loc, at, bb, ba));
                     }
                 }
                 _ => unreachable!(),
@@ -382,13 +416,13 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         }
 
         if a ^ 1 == b {
-            steps.push(mk(Kind::Uturn, Some(Modifier::Uturn), label, None, loc, at, bb, ba, None, road_label(g, a)));
+            steps.push(mk(Kind::Uturn, Some(Modifier::Uturn), label, None, loc, at, bb, ba));
             steps.last_mut().unwrap().dead_end = others.is_empty();
             continue;
         }
         let m = modifier(angle);
         if ia.link && !ib.link && ib.class <= class::TRUNK {
-            steps.push(mk(Kind::Merge, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
+            steps.push(mk(Kind::Merge, Some(m), label, None, loc, at, bb, ba));
             continue;
         }
         if others.is_empty() {
@@ -398,11 +432,11 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         // the obvious way on: every other way leaves at least `BEND_MARGIN_DEG` more sharply
         let only_way = others.iter().all(|&o| turn_angle(bb, g.d_start_bearing(o)).abs() >= angle.abs() + BEND_MARGIN_DEG);
         if ia.class == class::MOTORWAY && !ia.link && ib.link {
-            steps.push(mk(Kind::OffRamp, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
+            steps.push(mk(Kind::OffRamp, Some(m), label, None, loc, at, bb, ba));
         } else if angle.abs() >= 35.0 {
             // the road bends at a junction: it keeps its name, and every other way leaves much more sharply
             let bend = !renamed && !label.is_empty() && only_way;
-            steps.push(mk(Kind::Turn, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
+            steps.push(mk(Kind::Turn, Some(m), label, None, loc, at, bb, ba));
             steps.last_mut().unwrap().bend = bend;
         } else {
             // nearly straight: only worth saying if another way is also nearly straight (a fork) or the name changes
@@ -421,28 +455,32 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                 });
             if !near.is_empty() && !stays_on_main {
                 let keep = if near.iter().all(|&x| x > angle) { Modifier::SlightLeft } else if near.iter().all(|&x| x < angle) { Modifier::SlightRight } else { m };
-                steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba, None, road_label(g, a)));
+                steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba));
             } else if renamed && !label.is_empty() {
                 // a new name where the road bends and nothing else is near (e.g. Lindenstraße runs into
                 // Hauptstraße) is no manoeuvre either, unless it joins a main road (giving way there)
                 let joins_main = ib.class <= class::TERTIARY && ia.class > ib.class;
-                steps.push(mk(Kind::Continue, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
+                steps.push(mk(Kind::Continue, Some(m), label, None, loc, at, bb, ba));
                 steps.last_mut().unwrap().bend = only_way && !joins_main;
             }
         }
     }
-    merge_close_steps(&mut steps, lang);
+    merge_close_steps(&mut steps);
     drop_non_manoeuvres(&mut steps);
     let end_bearing = geometry.windows(2).rev().find(|w| dist(w[0], w[1]) > 0.5).map(|w| bearing(w[0], w[1])).unwrap_or(0.0);
-    steps.push(mk(Kind::Arrive, None, road_label(g, path.dedges[k - 1]), None, path.end.point, distance_m, end_bearing, end_bearing, path.arrive_side, road_label(g, path.dedges[k - 1])));
+    steps.push(mk(Kind::Arrive, None, road_label(g, path.dedges[k - 1]), None, path.end.point, distance_m, end_bearing, end_bearing));
 
     for i in 0..steps.len() - 1 {
         steps[i].distance_m = (steps[i + 1].at_m - steps[i].at_m).max(0.0);
     }
-    // speech is German only (the app is German); after merging, so joined steps are spoken as one
-    if lang == Lang::De {
-        for s in &mut steps {
-            (s.say, s.say_short) = crate::speech::phrase(s.kind, s.modifier, &s.road, s.exit, compass(s.bearing_after, lang));
+    for i in 1..steps.len() {
+        steps[i].from_road = steps[i - 1].road.clone();
+    }
+    // words after merging, so joined steps read as one; speech is German only (the app is German)
+    for s in &mut steps {
+        s.text = text(s, path.arrive_side, lang);
+        if lang == Lang::De {
+            (s.say, s.say_short) = crate::speech::phrase(s, compass(s.bearing_after, lang));
         }
     }
     Route {
@@ -489,10 +527,10 @@ mod tests {
             step(Kind::Continue, "Sylvensteinstraße", 500.0, 300.0, 270.0),
             step(Kind::Turn, "Plinganserstraße (B 11)", 520.0, 270.0, 180.0),
         ];
-        merge_close_steps(&mut s, Lang::De);
+        merge_close_steps(&mut s);
         assert_eq!(s.len(), 2);
         assert_eq!(s[1].modifier, Some(Modifier::Left));
-        assert_eq!(s[1].text, "Links abbiegen auf Plinganserstraße (B 11)");
+        assert_eq!(text(&s[1], None, Lang::De), "Links abbiegen auf Plinganserstraße (B 11)");
     }
 
     #[test]
@@ -502,7 +540,7 @@ mod tests {
             step(Kind::Turn, "Lindenstraße", 100.0, 137.0, 92.0),
             step(Kind::Turn, "Lindenstraße", 130.0, 92.0, 133.0),
         ];
-        merge_close_steps(&mut s, Lang::De);
+        merge_close_steps(&mut s);
         assert_eq!(s.len(), 2);
         // right, then at once left onto another street: two instructions
         let mut s = vec![
@@ -510,8 +548,29 @@ mod tests {
             step(Kind::Turn, "A-Straße", 100.0, 0.0, 90.0),
             step(Kind::Turn, "B-Straße", 120.0, 90.0, 0.0),
         ];
-        merge_close_steps(&mut s, Lang::De);
+        merge_close_steps(&mut s);
         assert_eq!(s.len(), 3);
+    }
+
+    #[test]
+    fn written_instructions() {
+        let t = |k, m: Modifier, road: &str, from: &str, exit| {
+            let mut s = step(k, road, 0.0, 0.0, 300.0);
+            (s.modifier, s.exit, s.from_road) = (Some(m), exit, from.into());
+            text(&s, None, Lang::De)
+        };
+        assert_eq!(t(Kind::Turn, Modifier::Right, "Am Anger", "", None), "Rechts abbiegen auf die Straße Am Anger");
+        assert_eq!(t(Kind::OffRamp, Modifier::SlightRight, "Ammerseestraße", "A 96", None), "Ausfahrt Richtung Ammerseestraße nehmen");
+        assert_eq!(t(Kind::OffRamp, Modifier::SlightRight, "→ A 99", "A 96", None), "Ausfahrt Richtung A 99 nehmen");
+        assert_eq!(t(Kind::Roundabout, Modifier::Right, "Landsberger Straße (St 2054)", "", Some(2)),
+            "Im Kreisverkehr die 2. Ausfahrt auf Landsberger Straße (St 2054) nehmen");
+        assert_eq!(t(Kind::Fork, Modifier::SlightLeft, "A 96", "A 96", None), "Links halten, weiter auf A 96");
+        assert_eq!(t(Kind::Uturn, Modifier::Uturn, "Staffelseestraße", "Staffelseestraße", None), "Bitte wenden");
+        assert_eq!(t(Kind::Depart, Modifier::Uturn, "Saarburgstraße", "", None),
+            "Wenn möglich bitte wenden, dann fahren Sie Richtung Nordwesten auf Saarburgstraße");
+        let mut s = step(Kind::Uturn, "Staffelseestraße", 0.0, 90.0, 270.0);
+        s.dead_end = true;
+        assert_eq!(text(&s, None, Lang::De), "Am Straßenende wenden");
     }
 
     #[test]
@@ -524,7 +583,7 @@ mod tests {
             step(Kind::Turn, "Hauptstraße", 500.0, 132.0, 220.0),
         ];
         s[2].bend = true;
-        merge_close_steps(&mut s, Lang::De);
+        merge_close_steps(&mut s);
         drop_non_manoeuvres(&mut s);
         let kept: Vec<f64> = s.iter().map(|s| s.at_m).collect();
         assert_eq!(kept, [0.0, 101.0, 500.0]);
@@ -537,7 +596,7 @@ mod tests {
             step(Kind::Turn, "Oberföhringer Straße", 5707.0, 268.0, 214.0),
         ];
         s[1].bend = true;
-        merge_close_steps(&mut s, Lang::De);
+        merge_close_steps(&mut s);
         drop_non_manoeuvres(&mut s);
         assert_eq!(s.len(), 2);
         assert_eq!((s[1].modifier, s[1].road.as_str()), (Some(Modifier::Left), "Oberföhringer Straße"));
