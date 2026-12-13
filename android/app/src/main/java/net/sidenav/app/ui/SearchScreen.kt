@@ -1,9 +1,11 @@
 package net.sidenav.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,11 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,6 +35,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,8 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sidenav.app.UiState
 import net.sidenav.app.core.Format
+import net.sidenav.app.core.LatLon
 import net.sidenav.app.core.Place
+import net.sidenav.app.core.Saved
 import net.sidenav.app.core.Side
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val sideHint = mapOf(
     Side.RIGHT to "Sie kommen so an, dass das Ziel rechts liegt: aussteigen auf der Gehwegseite, ohne Gegenverkehr zu kreuzen.",
@@ -57,6 +72,11 @@ fun SearchScreen(
     onPlan: () -> Unit,
     onEditStart: (Boolean) -> Unit,
     onUseGps: () -> Unit,
+    /** A favourite or recent destination tapped. */
+    onGoTo: (Saved) -> Unit,
+    onStar: (Place, Side, String) -> Unit,
+    onUnstar: (LatLon) -> Unit,
+    onForget: (LatLon) -> Unit,
     /** Opens "maps", "corrections", "voice" or "licences". */
     onOpen: (String) -> Unit,
 ) {
@@ -125,6 +145,14 @@ fun SearchScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         LazyColumn(Modifier.weight(1f)) {
+            if (s.query.isBlank()) {
+                // nothing typed: favourites, then the recent destinations
+                val sections = listOf("Favoriten" to s.saved.favourites, "Zuletzt" to s.saved.recents).filter { it.second.isNotEmpty() }
+                for ((title, list) in sections) {
+                    item { SectionTitle(title) }
+                    items(list) { e -> SavedRow(e, title == "Favoriten", s, onGoTo, onStar, onUnstar, onForget) }
+                }
+            }
             items(s.results) { p -> ResultRow(p, s, onChoose) }
         }
         s.destination?.let { d ->
@@ -173,6 +201,134 @@ private fun ResultRow(p: Place, s: UiState, onChoose: (Place) -> Unit) {
             Text(listOf(town, Format.kind(p)).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 14.sp, color = C.muted, maxLines = 1)
         }
         s.position?.let { Text(Format.distance(Format.metres(it, p.point)), fontSize = 14.sp, color = C.muted) }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text.uppercase(), Modifier.padding(top = 12.dp, bottom = 4.dp),
+        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.84.sp, color = C.dim,
+    )
+}
+
+/** A favourite or recent destination: tap to route there, long press or ⋮ for star, rename, remove. */
+@Composable
+private fun SavedRow(
+    e: Saved,
+    favourite: Boolean,
+    s: UiState,
+    onGoTo: (Saved) -> Unit,
+    onStar: (Place, Side, String) -> Unit,
+    onUnstar: (LatLon) -> Unit,
+    onForget: (LatLon) -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val p = e.place
+    val off = p.point in s.offMap
+    val street = p.label.substringBefore(", ")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .background(if (p == s.destination) C.routeDark else C.bg, RoundedCornerShape(12.dp))
+            .combinedClickable(onLongClick = { menu = true }) { if (!off) onGoTo(e) else menu = true }
+            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (favourite) StarIcon(true, Modifier.size(20.dp), if (off) C.dim else C.route) else ClockIcon(Modifier.size(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                e.name ?: street, fontSize = 16.sp, fontWeight = if (favourite) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (off) C.muted else C.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            val town = listOfNotNull(p.postcode, p.city).joinToString(" ")
+            val detail = if (off) "Außerhalb der geladenen Karte"
+            else listOfNotNull(street.takeIf { favourite && it != e.name }, town.ifEmpty { null }, "Seite ${Format.side(e.side)}").joinToString(" · ")
+            Text(detail, fontSize = 14.sp, color = C.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!off) s.position?.let { Text(Format.distance(Format.metres(it, p.point)), fontSize = 14.sp, color = C.muted) }
+        Box {
+            TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 20.sp, color = C.muted) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val items = if (favourite) {
+                    listOf("Umbenennen" to { naming = true }, "Aus Favoriten entfernen" to { onUnstar(p.point) })
+                } else {
+                    listOfNotNull(
+                        ("Als Favorit speichern" to { naming = true }).takeIf { s.saved.favourite(p.point) == null },
+                        "Aus „Zuletzt“ entfernen" to { onForget(p.point) },
+                    )
+                }
+                items.forEach { (label, action) ->
+                    DropdownMenuItem(text = { Text(label, fontSize = 17.sp) }, onClick = { menu = false; action() })
+                }
+            }
+        }
+    }
+    if (naming) {
+        FavouriteDialog(e.name ?: street, null, { onStar(p, e.side, it); naming = false }) { naming = false }
+    }
+}
+
+/** Name a favourite (the address at first); [onRemove] is offered when it is one already. */
+@Composable
+fun FavouriteDialog(initial: String, onRemove: (() -> Unit)?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Favorit", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Zuhause", "Arbeit").forEach { q ->
+                        TextButton(onClick = { name = q }, modifier = Modifier.background(C.raised, RoundedCornerShape(12.dp))) {
+                            Text(q, fontSize = 16.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name.trim()) }, enabled = name.isNotBlank()) { Text("Speichern", fontSize = 16.sp) }
+        },
+        dismissButton = {
+            Row {
+                onRemove?.let { TextButton(onClick = it) { Text("Entfernen", fontSize = 16.sp, color = C.error) } }
+                TextButton(onClick = onDismiss) { Text("Abbrechen", fontSize = 16.sp) }
+            }
+        },
+    )
+}
+
+// ---- icons, drawn like those in NavScreen.kt (24 × 24 grid, as in the design canvas)
+
+@Composable
+fun StarIcon(filled: Boolean, modifier: Modifier = Modifier.size(26.dp), color: Color = C.route) {
+    Canvas(modifier) {
+        val s = size.width / 24f
+        val star = Path().apply {
+            for (i in 0 until 10) {
+                val r = (if (i % 2 == 0) 9.5f else 4.2f) * s
+                val a = Math.toRadians(-90.0 + i * 36.0)
+                val pt = Offset(12 * s + r * cos(a).toFloat(), 12.8f * s + r * sin(a).toFloat())
+                if (i == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+            }
+            close()
+        }
+        drawPath(star, color, style = if (filled) Fill else Stroke(2.2f * s, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun ClockIcon(modifier: Modifier = Modifier.size(20.dp), color: Color = C.dim) {
+    Canvas(modifier) {
+        val s = size.width / 24f
+        val stroke = Stroke(2.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color, 8 * s, Offset(12 * s, 12 * s), style = stroke)
+        drawPath(Path().apply { moveTo(12 * s, 8 * s); lineTo(12 * s, 12 * s); lineTo(15 * s, 14 * s) }, color, style = stroke)
     }
 }
 

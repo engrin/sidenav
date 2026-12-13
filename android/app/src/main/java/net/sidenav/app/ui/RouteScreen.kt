@@ -3,6 +3,7 @@ package net.sidenav.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -27,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -48,17 +52,38 @@ fun RouteScreen(
     mapDark: Boolean,
     onOptimize: (Optimize) -> Unit,
     onStart: (simulate: Boolean) -> Unit,
+    /** Stars the destination under this name (or renames it), with the side of this route. */
+    onStar: (String) -> Unit,
+    onUnstar: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val dest = s.destination ?: return
     val result = s.routes[s.optimize]
     var showSteps by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val fav = s.saved.favourite(dest.point)
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(16.dp, 12.dp)) {
-            Text(dest.label.substringBefore(", "), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(listOfNotNull(dest.postcode, dest.city).joinToString(" "), fontSize = 15.sp, color = C.muted)
-            Text("Start: " + (s.start?.label?.substringBefore(", ") ?: "Mein Standort"), fontSize = 14.sp, color = C.muted)
+        Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(dest.label.substringBefore(", "), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(fav?.name?.let { "★ $it" }, listOfNotNull(dest.postcode, dest.city).joinToString(" ")).joinToString(" · "), fontSize = 15.sp, color = C.muted)
+                Text("Start: " + (s.start?.label?.substringBefore(", ") ?: "Mein Standort"), fontSize = 14.sp, color = C.muted)
+            }
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clickable { naming = true }
+                    .semantics { contentDescription = if (fav != null) "Favorit bearbeiten" else "Als Favorit speichern" },
+                contentAlignment = Alignment.Center,
+            ) { StarIcon(fav != null) }
+        }
+        if (naming) {
+            FavouriteDialog(
+                fav?.name ?: dest.label.substringBefore(", "),
+                fav?.let { { onUnstar(); naming = false } },
+                { onStar(it); naming = false },
+            ) { naming = false }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val route = (result as? RouteResult.Ok)?.route

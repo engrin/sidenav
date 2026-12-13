@@ -13,6 +13,8 @@ object C {
     val border = Color(0xFF2C3643)
     val text = Color(0xFFEEF2F6)
     val muted = Color(0xFFA3AEBB)
+    /** Section titles and small icons ("Zuletzt"). */
+    val dim = Color(0xFF8A94A3)
     val route = Color(0xFF3DA5FF)
     val routeDark = Color(0xFF233246)
     val side = Color(0xFFFFB020)

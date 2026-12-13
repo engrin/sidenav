@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Recent destinations: "Wohin?" lists the last 15 destinations you computed a route to, with the side you chose,
+  while the search field is empty. One tap computes the route again; long press or ⋮ removes an entry.
+- Favourites: star a destination on the route overview or from the recent list and give it a name ("Zuhause",
+  "Arbeit" or your own). Favourites are listed above the recent destinations and can be renamed or removed.
+  Destinations outside the installed map are shown greyed.
+
 ## [0.6] - 2026-12-13
 
 ### Added

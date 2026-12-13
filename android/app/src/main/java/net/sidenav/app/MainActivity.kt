@@ -132,9 +132,16 @@ class MainActivity : ComponentActivity() {
                         is Data.Failed -> MessageScreen("Kartendaten defekt", d.message)
                         is Data.Ready ->
                             if (s.routes.isEmpty()) {
-                                SearchScreen(s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps) { overlay = it }
+                                SearchScreen(
+                                    s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps,
+                                    vm::goTo, vm::star, vm::unstar, vm::forget,
+                                ) { overlay = it }
                             } else {
-                                RouteScreen(s, d.region, mapDark, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) }, vm::back)
+                                RouteScreen(
+                                    s, d.region, mapDark, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) },
+                                    { name -> s.destination?.let { vm.star(it, s.side, name) } },
+                                    { s.destination?.let { vm.unstar(it.point) } }, vm::back,
+                                )
                             }
                     }
                 }
