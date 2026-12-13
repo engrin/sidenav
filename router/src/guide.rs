@@ -83,6 +83,16 @@ pub struct Step {
     pub say: String,
     /// The same without the road, for "Danach …" ("links abbiegen").
     pub say_short: String,
+    /// Road driven before this step, to tell "stay on the A 96" from "onto the A 96".
+    #[serde(skip)]
+    pub from_road: String,
+    /// No decision here: the road bends (keeping its name, or only changing it when going nearly straight) and every
+    /// other way leaves much more sharply.
+    #[serde(skip)]
+    pub bend: bool,
+    /// A U-turn at the end of a dead end.
+    #[serde(skip)]
+    pub dead_end: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -100,6 +110,10 @@ pub struct Route {
 
 /// Two decisions closer than this are one manoeuvre for the driver (crossing the gap of a dual carriageway).
 const MERGE_STEPS_M: f64 = 35.0;
+
+/// A turn where every other way leaves at least this much more sharply is a bend of the road, unless it is a turn
+/// onto another street (see `Step::bend`).
+const BEND_MARGIN_DEG: f64 = 45.0;
 
 /// Joins steps that follow each other within `MERGE_STEPS_M`: "straight on into the 20 m gap between the
 /// carriageways, then left" is one left turn, judged by the total angle from before the first to after the second.
@@ -124,6 +138,7 @@ fn merge_close_steps(steps: &mut Vec<Step>, lang: Lang) {
             s.text = text(Kind::Turn, Some(m), &road, None, None, ba, lang);
             s.road = road;
             s.bearing_after = ba;
+            s.bend = false; // a turn in total, even when the first part was only a bend
             steps.remove(i + 1);
         } else if a.road == b.road {
             steps.remove(i + 1);
@@ -131,6 +146,13 @@ fn merge_close_steps(steps: &mut Vec<Step>, lang: Lang) {
             i += 1;
         }
     }
+}
+
+/// Drops steps that are no manoeuvre, so the previous step runs on until the next one (its distance adds up):
+/// a name change straight on (OSRM's "new name") and a bend of the road at a junction (`Step::bend`; e.g.
+/// right onto Lindenstraße, which bends at the next junction). Each later step still carries its own road.
+fn drop_non_manoeuvres(steps: &mut Vec<Step>) {
+    steps.retain(|s| !s.bend && !(s.kind == Kind::Continue && s.modifier == Some(Modifier::Straight)));
 }
 
 fn road_label(g: &Graph, d: u32) -> String {
@@ -293,7 +315,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
 
     let first_bearing = geometry.windows(2).find(|w| dist(w[0], w[1]) > 0.5).map(|w| bearing(w[0], w[1])).unwrap_or(0.0);
     let mut steps: Vec<Step> = Vec::new();
-    let mk = |kind, m, road: String, exit, loc, at, bb, ba, side| {
+    let mk = |kind, m, road: String, exit, loc, at, bb, ba, side, from_road: String| {
         let t = text(kind, m, &road, exit, side, ba, lang);
         Step {
             kind,
@@ -308,9 +330,12 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
             text: t,
             say: String::new(),
             say_short: String::new(),
+            from_road,
+            bend: false,
+            dead_end: false,
         }
     };
-    steps.push(mk(Kind::Depart, None, label_at(g, &path.dedges, 0), None, path.start.point, 0.0, 0.0, first_bearing, None));
+    steps.push(mk(Kind::Depart, None, label_at(g, &path.dedges, 0), None, path.start.point, 0.0, 0.0, first_bearing, None, String::new()));
 
     let mut at = 0.0;
     let mut roundabout: Option<(usize, u32)> = None; // (index of entry step, exits passed)
@@ -329,7 +354,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         if ia.roundabout || ib.roundabout {
             match (ia.roundabout, ib.roundabout) {
                 (false, true) => {
-                    steps.push(mk(Kind::Roundabout, Some(modifier(angle)), String::new(), Some(0), loc, at, bb, ba, None));
+                    steps.push(mk(Kind::Roundabout, Some(modifier(angle)), String::new(), Some(0), loc, at, bb, ba, None, road_label(g, a)));
                     roundabout = Some((steps.len() - 1, 0));
                 }
                 (true, true) => {
@@ -348,7 +373,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                         s.text = text(Kind::Roundabout, None, &label, s.exit, None, ba, lang);
                     } else {
                         // the route started inside the roundabout
-                        steps.push(mk(Kind::Turn, Some(modifier(angle)), label, None, loc, at, bb, ba, None));
+                        steps.push(mk(Kind::Turn, Some(modifier(angle)), label, None, loc, at, bb, ba, None, road_label(g, a)));
                     }
                 }
                 _ => unreachable!(),
@@ -357,22 +382,28 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         }
 
         if a ^ 1 == b {
-            steps.push(mk(Kind::Uturn, Some(Modifier::Uturn), label, None, loc, at, bb, ba, None));
+            steps.push(mk(Kind::Uturn, Some(Modifier::Uturn), label, None, loc, at, bb, ba, None, road_label(g, a)));
+            steps.last_mut().unwrap().dead_end = others.is_empty();
             continue;
         }
         let m = modifier(angle);
         if ia.link && !ib.link && ib.class <= class::TRUNK {
-            steps.push(mk(Kind::Merge, Some(m), label, None, loc, at, bb, ba, None));
+            steps.push(mk(Kind::Merge, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
             continue;
         }
         if others.is_empty() {
             continue; // no choice here: the road just bends or changes name
         }
         let renamed = label != road_label(g, a);
+        // the obvious way on: every other way leaves at least `BEND_MARGIN_DEG` more sharply
+        let only_way = others.iter().all(|&o| turn_angle(bb, g.d_start_bearing(o)).abs() >= angle.abs() + BEND_MARGIN_DEG);
         if ia.class == class::MOTORWAY && !ia.link && ib.link {
-            steps.push(mk(Kind::OffRamp, Some(m), label, None, loc, at, bb, ba, None));
+            steps.push(mk(Kind::OffRamp, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
         } else if angle.abs() >= 35.0 {
-            steps.push(mk(Kind::Turn, Some(m), label, None, loc, at, bb, ba, None));
+            // the road bends at a junction: it keeps its name, and every other way leaves much more sharply
+            let bend = !renamed && !label.is_empty() && only_way;
+            steps.push(mk(Kind::Turn, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
+            steps.last_mut().unwrap().bend = bend;
         } else {
             // nearly straight: only worth saying if another way is also nearly straight (a fork) or the name changes
             let near_ways: Vec<u32> = others
@@ -390,15 +421,20 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                 });
             if !near.is_empty() && !stays_on_main {
                 let keep = if near.iter().all(|&x| x > angle) { Modifier::SlightLeft } else if near.iter().all(|&x| x < angle) { Modifier::SlightRight } else { m };
-                steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba, None));
+                steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba, None, road_label(g, a)));
             } else if renamed && !label.is_empty() {
-                steps.push(mk(Kind::Continue, Some(m), label, None, loc, at, bb, ba, None));
+                // a new name where the road bends and nothing else is near (e.g. Lindenstraße runs into
+                // Hauptstraße) is no manoeuvre either, unless it joins a main road (giving way there)
+                let joins_main = ib.class <= class::TERTIARY && ia.class > ib.class;
+                steps.push(mk(Kind::Continue, Some(m), label, None, loc, at, bb, ba, None, road_label(g, a)));
+                steps.last_mut().unwrap().bend = only_way && !joins_main;
             }
         }
     }
     merge_close_steps(&mut steps, lang);
+    drop_non_manoeuvres(&mut steps);
     let end_bearing = geometry.windows(2).rev().find(|w| dist(w[0], w[1]) > 0.5).map(|w| bearing(w[0], w[1])).unwrap_or(0.0);
-    steps.push(mk(Kind::Arrive, None, road_label(g, path.dedges[k - 1]), None, path.end.point, distance_m, end_bearing, end_bearing, path.arrive_side));
+    steps.push(mk(Kind::Arrive, None, road_label(g, path.dedges[k - 1]), None, path.end.point, distance_m, end_bearing, end_bearing, path.arrive_side, road_label(g, path.dedges[k - 1])));
 
     for i in 0..steps.len() - 1 {
         steps[i].distance_m = (steps[i + 1].at_m - steps[i].at_m).max(0.0);
@@ -439,6 +475,9 @@ mod tests {
             text: String::new(),
             say: String::new(),
             say_short: String::new(),
+            from_road: String::new(),
+            bend: false,
+            dead_end: false,
         }
     }
 
@@ -473,5 +512,51 @@ mod tests {
         ];
         merge_close_steps(&mut s, Lang::De);
         assert_eq!(s.len(), 3);
+    }
+
+    #[test]
+    fn a_bend_is_not_a_step() {
+        // right onto Lindenstraße, which bends 40° right 36 m on while Birkenweg leaves 121° left
+        let mut s = vec![
+            step(Kind::Depart, "Saarburgstraße", 0.0, 0.0, 137.0),
+            step(Kind::Turn, "Lindenstraße", 101.0, 137.0, 92.0),
+            step(Kind::Turn, "Lindenstraße", 137.0, 92.0, 132.0),
+            step(Kind::Turn, "Hauptstraße", 500.0, 132.0, 220.0),
+        ];
+        s[2].bend = true;
+        merge_close_steps(&mut s, Lang::De);
+        drop_non_manoeuvres(&mut s);
+        let kept: Vec<f64> = s.iter().map(|s| s.at_m).collect();
+        assert_eq!(kept, [0.0, 101.0, 500.0]);
+        assert_eq!(s[1].modifier, Some(Modifier::SlightLeft), "the turn keeps its own direction");
+
+        // Munich, Bülowstraße: a new name straight on (no other way near), 11 m on a left turn: one left turn
+        let mut s = vec![
+            step(Kind::Depart, "Bülowstraße", 0.0, 0.0, 270.0),
+            step(Kind::Continue, "Montgelasstraße", 5696.0, 270.0, 268.0),
+            step(Kind::Turn, "Oberföhringer Straße", 5707.0, 268.0, 214.0),
+        ];
+        s[1].bend = true;
+        merge_close_steps(&mut s, Lang::De);
+        drop_non_manoeuvres(&mut s);
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[1].modifier, s[1].road.as_str()), (Some(Modifier::Left), "Oberföhringer Straße"));
+    }
+
+    #[test]
+    fn a_name_change_straight_on_is_not_a_step() {
+        // Penzing: "Sankt-Martin-Platz (St 2054)" becomes "St 2054", then "Landsberger Straße (St 2054)"
+        let mut s = vec![
+            step(Kind::Depart, "", 0.0, 0.0, 180.0),
+            step(Kind::Continue, "Sankt-Martin-Platz (St 2054)", 294.0, 180.0, 205.0),
+            step(Kind::Continue, "St 2054", 426.0, 250.0, 248.0),
+            step(Kind::Continue, "Landsberger Straße (St 2054)", 539.0, 250.0, 249.0),
+            step(Kind::Roundabout, "", 869.0, 200.0, 240.0),
+        ];
+        drop_non_manoeuvres(&mut s);
+        let kept: Vec<f64> = s.iter().map(|s| s.at_m).collect();
+        // the slight bend onto the main road stays; the two straight name changes go
+        assert_eq!(kept, [0.0, 294.0, 869.0]);
+        assert_eq!(s[1].road, "Sankt-Martin-Platz (St 2054)");
     }
 }
