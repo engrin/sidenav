@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.sidenav.app.core.Corrections
 import net.sidenav.app.core.CorrectionsCheck
+import net.sidenav.app.core.Destinations
 import net.sidenav.app.core.Engine
 import net.sidenav.app.core.Fix
 import net.sidenav.app.core.Format
@@ -37,6 +38,7 @@ import net.sidenav.app.core.Place
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.RouteRequest
 import net.sidenav.app.core.RouteResult
+import net.sidenav.app.core.Saved
 import net.sidenav.app.core.Side
 import java.io.File
 
@@ -69,6 +71,10 @@ data class UiState(
     /** Both routes, so the overview can show time and distance of each (Schnellste / Kürzeste). */
     val routes: Map<Optimize, RouteResult> = emptyMap(),
     val routing: Boolean = false,
+    /** Favourites and recent destinations, shown while the search field is empty. */
+    val saved: Destinations = Destinations(),
+    /** Points of [saved] that lie outside the open region (search knows nothing within 500 m). */
+    val offMap: Set<LatLon> = emptySet(),
 )
 
 /** Korrekturen screen: the file being edited, its check against the region, and loading it from a web address. */
@@ -103,7 +109,8 @@ data class NavUi(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    private val _state = MutableStateFlow(UiState())
+    private val savedPrefs = app.getSharedPreferences("destinations", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(UiState(saved = Destinations.parse(savedPrefs.getString("json", null))))
     val state: StateFlow<UiState> = _state
     private val _corrections = MutableStateFlow(CorrectionsUi())
     val corrections: StateFlow<CorrectionsUi> = _corrections
@@ -156,6 +163,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             _state.update { it.copy(data = data) }
+            checkOffMap()
         }
     }
 
@@ -214,10 +222,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             _state.update { it.copy(routes = routes, routing = false) }
+            if (routes.values.any { it is RouteResult.Ok }) save(_state.value.saved.visited(Saved(to, s.side)))
         }
     }
 
     fun back() = _state.update { it.copy(routes = emptyMap()) }
+
+    // ---- favourites and recent destinations (SharedPreferences "destinations", one JSON text)
+
+    /** A favourite or recent tapped: its place and side, and straight to the route. */
+    fun goTo(e: Saved) {
+        _state.update { it.copy(destination = e.place, side = e.side, routes = emptyMap()) }
+        plan()
+    }
+
+    /** Stars [p] as [name], or renames the favourite at its place. */
+    fun star(p: Place, side: Side, name: String) = save(_state.value.saved.star(Saved(p, side, name)))
+
+    fun unstar(at: LatLon) = save(_state.value.saved.unstar(at))
+
+    fun forget(at: LatLon) = save(_state.value.saved.forget(at))
+
+    private fun save(d: Destinations) {
+        _state.update { it.copy(saved = d) }
+        savedPrefs.edit().putString("json", d.toJson()).apply()
+        checkOffMap()
+    }
+
+    /** Marks the saved points the open region does not cover (another region was installed). */
+    private fun checkOffMap() {
+        val e = engine ?: return
+        val points = _state.value.saved.let { it.favourites + it.recents }.map { it.place.point }.toSet()
+        viewModelScope.launch {
+            val off = withContext(Dispatchers.Default) {
+                runCatching { points.filter { e.reverse(it, 1).isEmpty() }.toSet() }.getOrNull() // null: region reopening
+            } ?: return@launch
+            _state.update { it.copy(offMap = off) }
+        }
+    }
 
     // ---- navigation ("Losfahren"): follow the chosen route with GPS, or play it ("Simulieren")
 
