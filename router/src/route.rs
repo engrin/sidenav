@@ -197,6 +197,8 @@ pub struct Path {
     /// Whether the given target street was found near the destination (`None`: no street given). When it was not,
     /// the route ends on the nearest street instead.
     pub target_street_found: Option<bool>,
+    /// The route starts against the given heading or start side: the driver has to turn around first.
+    pub start_turnaround: bool,
 }
 
 #[derive(Debug)]
@@ -461,6 +463,17 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         }
         v
     };
+    // Whether driving the start edge in direction `dir` means turning around first: against the heading, or
+    // parked on the side that faces the other way.
+    let facing_away = |dir: u32| {
+        let against_heading = opts.start_heading.is_some_and(|hd| {
+            let pts = g.edge_points(start.edge);
+            let b = bearing(pts[start.seg], pts[start.seg + 1]) + if dir == 1 { 180.0 } else { 0.0 };
+            turn_angle(hd, b % 360.0).abs() > 100.0
+        });
+        let wrong_side = opts.start_side != Side::Any && start.side_when_driving(dir).is_some_and(|s| s != opts.start_side);
+        against_heading || wrong_side
+    };
     // One search towards a set of final states; None when none of them can be reached.
     let search = |tg: &[Target]| -> Option<((i64, usize, u32, bool), HashMap<u32, u32>)> {
         let mut target_of: HashMap<u32, Vec<usize>> = HashMap::new();
@@ -485,20 +498,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
             }
             let time = cost_of(d);
             let along_left = if dir == 0 { 1.0 - start.frac } else { start.frac };
-            let mut heading_pen = 0.0;
-            if let Some(hd) = opts.start_heading {
-                let pts = g.edge_points(start.edge);
-                let mut b = bearing(pts[start.seg], pts[start.seg + 1]);
-                if dir == 1 {
-                    b = (b + 180.0) % 360.0;
-                }
-                if turn_angle(hd, b).abs() > 100.0 {
-                    heading_pen = 60.0; // facing the other way: turn around first
-                }
-            }
-            if opts.start_side != Side::Any && start.side_when_driving(dir).is_some_and(|s| s != opts.start_side) {
-                heading_pen = 60.0; // parked facing the other way: turn around first
-            }
+            let heading_pen = if facing_away(dir) { 60.0 } else { 0.0 };
             // destination further along the same directed edge
             for &ti in target_of.get(&d).map(|v| v.as_slice()).unwrap_or(&[]) {
                 let t = &tg[ti];
@@ -621,7 +621,8 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
     let arrive_side = end.side_when_driving(last & 1);
     // a track may end on the other side (no side demand there): report it as not satisfied
     let side_satisfied = opts.side == Side::Any || (want == opts.side && arrive_side.map_or(true, |s| s == opts.side));
-    Ok(Path { dedges, start, end, cost_s: cost as f64 / 1000.0, delay_s, arrive_side, side_satisfied, target_street_found })
+    let start_turnaround = facing_away(dedges[0] & 1);
+    Ok(Path { dedges, start, end, cost_s: cost as f64 / 1000.0, delay_s, arrive_side, side_satisfied, target_street_found, start_turnaround })
 }
 
 #[cfg(test)]

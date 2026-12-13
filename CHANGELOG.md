@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Route instructions: no more "Geradeaus weiterfahren" where a road only changes its name, and no extra
   instruction where the road just bends at a junction (for example right after a turn).
+- Turning round: "Am Straßenende wenden" at the end of a dead end, "Bitte wenden" without a street name elsewhere,
+  and "Wenn möglich bitte wenden" at the start when the route begins in the other direction.
+- Spoken instructions read more naturally: "die Ausfahrt Richtung Ammerseestraße nehmen", "im Kreisverkehr die
+  zweite Ausfahrt auf die Landsberger Straße nehmen", "links halten und auf der A 96 bleiben", "auf die Straße
+  Am Anger" (names starting with a preposition), and road numbers such as "MÜ 22" and "B 2R" are spoken properly.
 
 ## [0.6] - 2026-12-13
 
