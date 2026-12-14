@@ -68,6 +68,7 @@ fun RouteScreen(
             Column(Modifier.weight(1f)) {
                 Text(dest.label.substringBefore(", "), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(listOfNotNull(fav?.name?.let { "★ $it" }, listOfNotNull(dest.postcode, dest.city).joinToString(" ")).joinToString(" · "), fontSize = 15.sp, color = C.muted)
+                dest.hint?.let { Text(it, fontSize = 14.sp, color = C.text) }
                 Text("Start: " + (s.start?.label?.substringBefore(", ") ?: "Mein Standort"), fontSize = 14.sp, color = C.muted)
             }
             Box(
