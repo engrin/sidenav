@@ -1,5 +1,5 @@
-//! Search on real data (Oberbayern `.idx`): fallbacks when the exact thing is not in the map. Skipped when the
-//! index is missing.
+//! Search on real data (Oberbayern `.idx`): fallbacks when the exact thing is not in the map, and the order. Skipped
+//! when the index is missing.
 
 use sidenav_search::{Fallback, Index, Kind, Place};
 use std::path::PathBuf;
@@ -96,3 +96,15 @@ fn abbreviations_and_typos_still_find_the_street() {
     }
 }
 
+#[test]
+fn the_place_comes_before_stops_named_after_it() {
+    let Some(i) = index() else { return };
+    // the stadium itself is a multipolygon relation, which tachyon does not index; the bus stop came first
+    let p = find(&i, "Allianz Arena", MUNICH);
+    assert_eq!(p[0].name, "Allianz Arena Gästeparkhaus", "{p:?}");
+    let stop = p.iter().position(|p| p.osm_tag == "highway=bus_stop");
+    assert!(stop.is_none_or(|s| s == p.len() - 1), "the bus stop last: {p:?}");
+    // the station before Bahnhofstraße, and not the station of another town
+    let p = find(&i, "Landsberg Bahnhof", MUNICH);
+    assert_eq!((p[0].name.as_str(), p[0].osm_tag.as_str()), ("Landsberg (Lech)", "railway=station"), "{p:?}");
+}
