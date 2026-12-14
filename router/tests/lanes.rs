@@ -80,6 +80,36 @@ fn reference_route_lanes() {
     assert!(r.steps.iter().filter(|s| s.lanes.is_none()).all(|s| s.say_lanes.is_empty()));
 }
 
+fn route(g: &Graph, from: (f64, f64), to: (f64, f64), street: &str) -> Route {
+    let opts = Options { target_street: Some(street.into()), ..Options::default() };
+    plan(g, P::new(from.0, from.1), P::new(to.0, to.1), &opts, Lang::De).unwrap()
+}
+
+#[test]
+fn look_ahead_picks_the_lanes_for_the_next_turn_too() {
+    let Some(g) = graph() else { return };
+    // batch pair 289 (to Kaufingerstraße): Sonnenstraße (way 28395840, left|left|through|through|right), left onto
+    // Schwanthalerstraße and 87 m on right onto Herzogspitalstraße: the right one of the two left-turn lanes
+    let r = route(&g, (48.36923, 11.40164), (48.137, 11.57312), "Kaufingerstraße");
+    let s = near(&r, 48.137396, 11.5647292);
+    assert_eq!(s.road, "Schwanthalerstraße");
+    assert_eq!(strip(s), lanes(&[("left", false), ("left", true), ("through", false), ("through", false), ("right", false)]));
+    assert_eq!(s.say_lanes, "die zweite Spur von links benutzen");
+
+    // batch pair 110: Tegernseer Landstraße, B 13 (way 43331016, through|through|slight_right|slight_right), keep
+    // right and 90 m on right onto Münchner-Kindl-Weg: the right lane
+    let r = route(&g, (48.34202, 11.34496), (48.09516, 11.58563), "Kastenseestraße");
+    let s = near(&r, 48.0955698, 11.5876053);
+    assert_eq!(strip(s), lanes(&[("through", false), ("through", false), ("slight_right", false), ("slight_right", true)]));
+    assert_eq!(s.say_lanes, "die rechte Spur benutzen");
+
+    // batch pair 118: B 11 (way 1009987973, through|through|right), keep right onto the ramp (primary_link) that
+    // no way leaves right of: the right arrow is this branch's
+    let r = route(&g, (47.89459, 11.37344), (47.68501, 11.55663), "Fuchspfad");
+    let s = near(&r, 47.8925891, 11.4444127);
+    assert_eq!(strip(s), lanes(&[("through", false), ("through", false), ("right", true)]));
+}
+
 #[test]
 fn json_has_lanes_only_where_mapped() {
     let Some(g) = graph() else { return };

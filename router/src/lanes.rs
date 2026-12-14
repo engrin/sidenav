@@ -57,17 +57,22 @@ fn approach<'a>(g: &'a Graph, path: &[u32], i: usize) -> Option<(&'a [u32], bool
 /// Lane arrows that fit a step, best first. `straighter`: another way at the junction goes straighter on, so a
 /// slight turn is a turn, not the road's own bend. `right_of_others`: the way taken leaves to the right of every
 /// other way (a motorway exit is told by that, its angle is often below that of a turn).
-fn wanted(st: &Step, straighter: bool, right_of_others: bool) -> &'static [u32] {
+/// `outermost`: no other way leaves on the side the step keeps to.
+fn wanted(st: &Step, straighter: bool, right_of_others: bool, outermost: bool) -> &'static [u32] {
     use lane::*;
     use Modifier::*;
     let m = st.modifier.unwrap_or(Straight);
     match st.kind {
+        // keeping right where no way leaves further right: a right arrow is for this branch, else for that way
         Kind::Fork => match m {
+            SlightLeft | Left | SharpLeft if outermost => &[SLIGHT_LEFT, LEFT, THROUGH],
             SlightLeft | Left | SharpLeft => &[SLIGHT_LEFT, THROUGH, LEFT],
+            _ if outermost => &[SLIGHT_RIGHT, RIGHT, THROUGH],
             _ => &[SLIGHT_RIGHT, THROUGH, RIGHT],
         },
-        Kind::OffRamp if right_of_others => &[SLIGHT_RIGHT, RIGHT],
-        Kind::OffRamp => &[SLIGHT_LEFT, LEFT],
+        // the exit lanes may also be the through ones, when the motorway itself bends away ("slight_left|through")
+        Kind::OffRamp if right_of_others => &[SLIGHT_RIGHT, RIGHT, THROUGH],
+        Kind::OffRamp => &[SLIGHT_LEFT, LEFT, THROUGH],
         Kind::Turn | Kind::Continue => {
             match m {
                 Straight if turn_angle(st.bearing_before, st.bearing_after) > 0.0 => &[THROUGH, SLIGHT_RIGHT],
@@ -186,7 +191,9 @@ pub fn advise(g: &Graph, path: &[u32], cum: &[f64], steps: &mut [Step]) {
             .collect();
         let straighter = others.iter().any(|x| x.abs() < own);
         let right_of_others = others.iter().all(|&x| x < here);
-        let Some((ok, w)) = recommend(masks, wanted(s, straighter, right_of_others)) else { continue };
+        let keeps_left = matches!(s.modifier, Some(Modifier::SlightLeft | Modifier::Left | Modifier::SharpLeft));
+        let outermost = if keeps_left { others.iter().all(|&x| x > here) } else { right_of_others };
+        let Some((ok, w)) = recommend(masks, wanted(s, straighter, right_of_others, outermost)) else { continue };
         s.lanes = Some(
             masks
                 .iter()
