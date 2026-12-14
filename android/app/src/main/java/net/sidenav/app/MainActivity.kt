@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
                     val voiceOn by vm.voiceOn.collectAsStateWithLifecycle()
                     val voice by vm.voice.status.collectAsStateWithLifecycle()
                     val mapDark by vm.mapDark.collectAsStateWithLifecycle()
+                    val mapMode by vm.mapMode.collectAsStateWithLifecycle()
                     LifecycleStartEffect(Unit) {
                         vm.startMapTheme()
                         onStopOrDispose { vm.stopMapTheme() }
@@ -134,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             if (s.routes.isEmpty()) {
                                 SearchScreen(
                                     s, vm::query, vm::choose, vm::side, vm::plan, vm::editStart, vm::useGps,
-                                    vm::goTo, vm::star, vm::unstar, vm::forget,
+                                    vm::goTo, vm::star, vm::unstar, vm::forget, mapMode, vm::mapMode,
                                 ) { overlay = it }
                             } else {
                                 RouteScreen(
