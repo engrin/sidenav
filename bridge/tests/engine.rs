@@ -34,6 +34,25 @@ fn search_then_route_to_the_requested_side() {
 }
 
 #[test]
+fn missing_house_number_falls_back_with_a_hint() {
+    let Some(e) = engine() else { return };
+    let places: Value = serde_json::from_str(&e.search("Plinganserstraße 136 München", Some((48.10, 11.54)), 5)).unwrap();
+    // 136 is not in the map; 134 is, on the same side
+    assert_eq!(places[0]["kind"], "address", "{places}");
+    assert_eq!(places[0]["housenumber"], "134");
+    assert_eq!(places[0]["hint"], "Hausnummer 136 nicht gefunden – nächste: 134");
+    assert_eq!(places[0]["side_matters"], true);
+    assert_eq!(places[1]["kind"], "street");
+    assert_eq!(places[1]["hint"], "Hausnummer 136 nicht gefunden – Straße");
+    assert_eq!(places[1]["side_matters"], false);
+    assert_eq!(places[1]["target_street"], "Plinganserstraße");
+
+    let exact: Value = serde_json::from_str(&e.search("Plinganserstraße 134 München", Some((48.10, 11.54)), 5)).unwrap();
+    assert!(exact[0]["hint"].is_null(), "{exact}");
+    assert!(exact[1]["hint"].is_null(), "the street beside the address found is no stand-in: {exact}");
+}
+
+#[test]
 fn errors_come_back_as_codes() {
     let Some(e) = engine() else { return };
     let r: Value = serde_json::from_str(&e.route(r#"{"from":[48.1,11.5]}"#)).unwrap();

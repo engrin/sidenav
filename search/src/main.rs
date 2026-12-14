@@ -29,8 +29,10 @@ fn show(places: &[Place]) {
     for (i, p) in places.iter().enumerate() {
         let d = p.destination();
         let ts = d.target_street.map(|s| format!(" --target-street \"{s}\"")).unwrap_or_default();
-        println!("{:2}. {}  [{:?}, {}]", i + 1, p.label(), p.kind, p.osm_tag);
-        println!("    --to {:.6},{:.6}{ts}", d.lat, d.lon);
+        let hint = p.hint().map(|h| format!("  ({h})")).unwrap_or_default();
+        println!("{:2}. {}  [{:?}, {}]{hint}", i + 1, p.label(), p.kind, p.osm_tag);
+        let side = if d.side_matters { "" } else { " --side any" };
+        println!("    --to {:.6},{:.6}{ts}{side}", d.lat, d.lon);
     }
 }
 
