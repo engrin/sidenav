@@ -294,6 +294,18 @@ fn main() {
                             }
                         }
                         rec["uturns"] = json!(uts);
+                        // turnarounds through a gap between two carriageways (route::gap_uturns)
+                        let xs: Vec<Value> = route::gap_uturns(&g, &path.dedges)
+                            .into_iter()
+                            .map(|(i, j)| {
+                                let (a, b) = (path.dedges[i], path.dedges[j]);
+                                let np = g.node(g.d_head(a));
+                                let c = g.info(a >> 1).class.min(g.info(b >> 1).class);
+                                let gap_m: f64 = path.dedges[i + 1..j].iter().map(|&d| g.edge_len_m(d >> 1)).sum();
+                                json!({"class": class_name(c), "road": g.edge_name(a >> 1), "gap_m": gap_m, "at_node": [np.lat, np.lon]})
+                            })
+                            .collect();
+                        rec["crossovers"] = json!(xs);
                         rec["n_dedges"] = json!(path.dedges.len());
                         let driveways = path.dedges.iter().enumerate().filter(|(_, &d)| g.info(d >> 1).driveway).map(|(i, _)| i).collect::<Vec<_>>();
                         rec["driveway_idx"] = json!(driveways);

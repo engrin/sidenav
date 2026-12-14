@@ -257,6 +257,86 @@ fn must_yield(g: &Graph, a: u32, b: u32, ang: f64) -> bool {
     ib.class <= class::TERTIARY && ia.class > ib.class
 }
 
+/// Whether a U-turn on a road of class `c` is allowed. None on motorways and trunk roads, nor in car park entrances,
+/// driveways and other service roads: turning around belongs on public streets. None in the middle of a main road
+/// either (several lanes, solid centre lines, heavy traffic), only at its dead end.
+fn uturn_allowed(c: u8, dead_end: bool) -> bool {
+    !(c <= class::TRUNK || c == class::SERVICE || (!dead_end && c <= class::PRIMARY))
+}
+
+/// Longest way between two one-way carriageways that still counts as a gap in the median, metres. Oberbayern
+/// (2026-12-14): of the left-left turnarounds through one link between the two carriageways of one main road
+/// (secondary to primary, ~1500), half go through a link of up to 13 m, 90 % up to 31 m; longer links are mostly
+/// separate streets of a wide junction. The same as `guide::MERGE_STEPS_M`, so every turnaround that the
+/// instructions join into one "Wenden" falls under the U-turn rules.
+pub const CROSSOVER_M: f64 = 35.0;
+
+/// A drive through a possible gap between carriageways: it left the one-way edge `from`, has since driven `len`
+/// metres on short pieces (a median crossover, often split by the crossing street, or the pieces of a junction)
+/// and turned by `turned` degrees (negative = left), never to the right.
+#[derive(Clone, Copy, Debug)]
+pub struct Gap {
+    from: u32,
+    len: f64,
+    turned: f64,
+}
+
+/// One step of following a gap: driving from `d` (inside the gap `on_d`, if any) into `b`. Returns whether `b` is
+/// the far carriageway of a turnaround through the gap (one-way, reached by turning left by 150°–210° in total within
+/// `CROSSOVER_M`, never to the right), and the gap `b` is in. Roundabouts are never part of one.
+pub fn gap_step(g: &Graph, on_d: Option<Gap>, d: u32, b: u32) -> (bool, Option<Gap>) {
+    let oneway = |x: u32| g.d_speed_kmh(x ^ 1) == 0;
+    let len = g.edge_len_m(b >> 1);
+    let starts = oneway(d) && len <= CROSSOVER_M;
+    if (on_d.is_none() && !starts) || g.info(d >> 1).roundabout || g.info(b >> 1).roundabout {
+        return (false, None);
+    }
+    let t = turn_angle(g.d_end_bearing(d), g.d_start_bearing(b));
+    if t >= 15.0 {
+        return (false, None);
+    }
+    if let Some(p) = on_d {
+        let turned = p.turned + t;
+        if oneway(b) && b >> 1 != p.from >> 1 && (-210.0..=-150.0).contains(&turned) {
+            return (true, None);
+        }
+        if p.len + len <= CROSSOVER_M && turned > -210.0 {
+            return (false, Some(Gap { from: p.from, len: p.len + len, turned }));
+        }
+    }
+    (false, starts.then_some(Gap { from: d, len, turned: t }))
+}
+
+/// Turnarounds through a gap between carriageways along a path of directed edges: (index of the carriageway left,
+/// index of the one joined), as the search sees them.
+pub fn gap_uturns(g: &Graph, dedges: &[u32]) -> Vec<(usize, usize)> {
+    let (mut v, mut on, mut since) = (Vec::new(), None::<Gap>, 0);
+    for i in 0..dedges.len().saturating_sub(1) {
+        let (uturn, next) = gap_step(g, on, dedges[i], dedges[i + 1]);
+        if uturn {
+            v.push((since, i + 1));
+        }
+        if next.is_some_and(|x| x.from == dedges[i]) {
+            since = i; // a new gap begins after edge i
+        }
+        on = next;
+    }
+    v
+}
+
+/// Search cost added for a turnaround through a gap from carriageway `a` to `b`: the U-turn rules and penalty of the
+/// more important of the two roads; `None` where a U-turn is not allowed (main roads: their crossovers are for
+/// turning into the street opposite). The turns themselves are charged as usual (about the real time it takes).
+fn gap_uturn_cost(g: &Graph, a: u32, b: u32, opts: &Options) -> Option<f64> {
+    let c = g.info(a >> 1).class.min(g.info(b >> 1).class);
+    uturn_allowed(c, false).then_some(opts.uturn_penalty)
+}
+
+/// Marks a search state "inside a gap" (see [`Gap`]): the same directed edge is a separate state then, so the
+/// turnaround rule, which depends on how the edge was entered, never hides the way across the gap from the street
+/// opposite. Directed edge ids stay below this bit.
+const IN_GAP: u32 = 1 << 31;
+
 /// The turn from `a` into `b` at their shared node: (search cost, real seconds), or `None` if not allowed.
 fn turn_cost(g: &Graph, a: u32, b: u32, opts: &Options, fix: &Resolved) -> Option<(f64, f64)> {
     if !g.turn_allowed(a, b) || fix.avoid.contains(&b) {
@@ -264,16 +344,9 @@ fn turn_cost(g: &Graph, a: u32, b: u32, opts: &Options, fix: &Resolved) -> Optio
     }
     let extra = fix.delay_s.get(&a).copied().unwrap_or(0.0);
     if a ^ 1 == b {
-        let c = g.info(a >> 1).class;
-        // no U-turns on motorways and trunk roads, nor in car park entrances, driveways and other service roads:
-        // turning around belongs on public streets
-        if c <= class::TRUNK || c == class::SERVICE {
-            return None;
-        }
         // turning at the end of a dead end is normal, in the middle of a street it is not
         let dead_end = g.out(g.d_head(a)).len() <= 1;
-        // in the middle of a main road (several lanes, solid centre lines, heavy traffic) turning is not legal
-        if !dead_end && c <= class::PRIMARY {
+        if !uturn_allowed(g.info(a >> 1).class, dead_end) {
             return None;
         }
         let cost = if dead_end { 15.0 } else { opts.uturn_penalty };
@@ -328,7 +401,7 @@ fn may_leave_service(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
     let mut cur = d;
     let mut seen = false;
     for _ in 0..64 {
-        let i = g.info(cur >> 1);
+        let i = g.info((cur & !IN_GAP) >> 1);
         if i.class != class::SERVICE {
             return !seen;
         }
@@ -489,6 +562,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         let mut heap: BinaryHeap<Reverse<(i64, i64, u32)>> = BinaryHeap::new(); // (f, g, dedge)
         let mut gbest: HashMap<u32, i64> = HashMap::new();
         let mut parent: HashMap<u32, u32> = HashMap::new();
+        let mut gaps: HashMap<u32, Gap> = HashMap::new(); // states inside a gap: where it began
 
         // ---- start: both directions of the start edge, if allowed
         for dir in 0..2u32 {
@@ -521,31 +595,38 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 }
                 if let Some((tc, _)) = turn_cost(g, d, b, opts, &fix) {
                     let gb = ms(heading_pen + along_left * time + turn_w(tc, d, b));
-                    if gb < *gbest.get(&b).unwrap_or(&i64::MAX) {
-                        gbest.insert(b, gb);
-                        parent.insert(b, START ^ dir); // marks the start edge; the low bit says which direction
-                        heap.push(Reverse((gb + h(head), gb, b)));
+                    let (_, in_gap) = gap_step(g, None, d, b);
+                    let sb = if in_gap.is_some() { b | IN_GAP } else { b };
+                    if gb < *gbest.get(&sb).unwrap_or(&i64::MAX) {
+                        gbest.insert(sb, gb);
+                        if let Some(x) = in_gap {
+                            gaps.insert(sb, x);
+                        }
+                        parent.insert(sb, START ^ dir); // marks the start edge; the low bit says which direction
+                        heap.push(Reverse((gb + h(head), gb, sb)));
                     }
                 }
             }
         }
 
-        // ---- A*
-        while let Some(Reverse((f, gc, d))) = heap.pop() {
+        // ---- A* over states: a directed edge, or a short link entered from a carriageway (`IN_GAP`)
+        while let Some(Reverse((f, gc, st))) = heap.pop() {
             if best.is_some_and(|b| f >= b.0) {
                 break;
             }
-            if gc > *gbest.get(&d).unwrap_or(&i64::MAX) {
+            if gc > *gbest.get(&st).unwrap_or(&i64::MAX) {
                 continue;
             }
+            let d = st & !IN_GAP;
             if let Some(ts) = target_of.get(&d) {
                 for &ti in ts {
                     let c = gc + ms(tg[ti].cost);
                     if best.map_or(true, |b| c < b.0) {
-                        best = Some((c, ti, d, false));
+                        best = Some((c, ti, st, false));
                     }
                 }
             }
+            let on_gap = gaps.get(&st).copied();
             let head = g.d_head(d);
             let base = gc + ms(cost_of(d));
             for &b in g.out(head) {
@@ -555,15 +636,28 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 if di.driveway && b == d ^ 1 {
                     continue;
                 }
-                if di.class == class::SERVICE && bi.class != class::SERVICE && !may_leave_service(g, &parent, d) {
+                if di.class == class::SERVICE && bi.class != class::SERVICE && !may_leave_service(g, &parent, st) {
                     continue;
                 }
+                // turning around through a gap in the median is a U-turn, with the same rules and penalty
+                let (uturn, in_gap) = gap_step(g, on_gap, d, b);
+                let gap = match on_gap {
+                    Some(x) if uturn => match gap_uturn_cost(g, x.from, b, opts) {
+                        Some(c) => c,
+                        None => continue,
+                    },
+                    _ => 0.0,
+                };
                 if let Some((tc, _)) = turn_cost(g, d, b, opts, &fix) {
-                    let gb = base + ms(turn_w(tc, d, b));
-                    if gb < *gbest.get(&b).unwrap_or(&i64::MAX) {
-                        gbest.insert(b, gb);
-                        parent.insert(b, d);
-                        heap.push(Reverse((gb + h(head), gb, b)));
+                    let gb = base + ms(turn_w(tc, d, b) + gap);
+                    let sb = if in_gap.is_some() { b | IN_GAP } else { b };
+                    if gb < *gbest.get(&sb).unwrap_or(&i64::MAX) {
+                        gbest.insert(sb, gb);
+                        if let Some(x) = in_gap {
+                            gaps.insert(sb, x);
+                        }
+                        parent.insert(sb, st);
+                        heap.push(Reverse((gb + h(head), gb, sb)));
                     }
                 }
             }
@@ -600,17 +694,18 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         return Err(if had_targets { RouteError::NoRoute } else { RouteError::NoRoadNearTarget });
     };
 
-    let (cost, ti, last, single) = best;
+    let (cost, ti, last_state, single) = best;
+    let last = last_state & !IN_GAP;
     let mut dedges = vec![last];
     if !single {
-        let mut cur = last;
+        let mut cur = last_state;
         loop {
             let p = parent[&cur];
             if p | 1 == START {
                 dedges.push(start.edge * 2 + (!p & 1));
                 break;
             }
-            dedges.push(p);
+            dedges.push(p & !IN_GAP);
             cur = p;
         }
         dedges.reverse();

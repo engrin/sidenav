@@ -51,7 +51,8 @@ fn landsberg_to_munich_over_the_a96() {
         (P::new(48.062125, 10.98739), LIMIT_NONE),  // A 96, ways 39405770 / 289422523 (none, both carriageways)
         (P::new(48.075382, 11.102296), 100),        // A 96 eastbound by Inning (100 and maxspeed:variable=yes)
         (P::new(48.129288, 11.426948), 80),         // A 96 at the Gräfelfing tunnel, way 29265257 (80)
-        (P::new(48.095496, 11.508405), 30),         // Constanze-Hallgarten-Straße, way 128070216 (30)
+        (P::new(48.094298, 11.506217), 50),         // Kistlerhofstraße, way 37428976 (50)
+        (P::new(48.092137, 11.507409), 30),         // Staffelseestraße, way 653173957 (30)
     ] {
         let (m, off) = along(&r, p);
         assert!(off < 30.0, "{p:?} is {off:.0} m off the route");
