@@ -152,6 +152,10 @@ fn place_json(p: &Place) -> Value {
         "osm_tag": p.osm_tag,
         // what to pass to route() as target_street
         "target_street": p.destination().target_street,
+        // false: route with side "any" (the point is on the street or a town's centre)
+        "side_matters": p.destination().side_matters,
+        // set when this stands in for what was typed: "Hausnummer 37 nicht gefunden – Straße"
+        "hint": p.hint(),
     })
 }
 
