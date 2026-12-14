@@ -32,6 +32,7 @@ import net.sidenav.app.core.Navigator
 import net.sidenav.app.core.Route
 import net.sidenav.app.core.Voice
 import net.sidenav.app.core.LatLon
+import net.sidenav.app.core.MapMode
 import net.sidenav.app.core.MapTheme
 import net.sidenav.app.core.Optimize
 import net.sidenav.app.core.Place
@@ -131,11 +132,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastReroute = 0L
 
     private val theme = MapTheme()
-    private val _mapDark = MutableStateFlow(theme.update(System.currentTimeMillis(), null, null, false))
-    /** The map's look: dark at night, in tunnels and while it is dark around the phone (core/MapTheme.kt). */
+    private val mapPrefs = app.getSharedPreferences("map", Context.MODE_PRIVATE)
+    private val _mapMode = MutableStateFlow(MapMode.of(mapPrefs.getString("mode", null)))
+    /** Automatisch, Hell or Dunkel (Menü → Karte). */
+    val mapMode: StateFlow<MapMode> = _mapMode
+    private val _mapDark = MutableStateFlow(
+        if (_mapMode.value == MapMode.AUTO) theme.update(System.currentTimeMillis(), null, null, false) else _mapMode.value == MapMode.DARK,
+    )
+    /** The map's look: dark at night, in tunnels and while it is dark around the phone (core/MapTheme.kt), or as chosen. */
     val mapDark: StateFlow<Boolean> = _mapDark
     private var lux: Float? = null
     private var themeJob: Job? = null
+    private var themeShown = false // between startMapTheme and stopMapTheme
     private val lightListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
             lux = e.values[0]
@@ -386,8 +394,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- light or dark map, while the app is in front
 
-    /** Follows the light sensor (if the phone has one), GPS loss while driving and the time of day. */
+    /**
+     * Follows the light sensor (if the phone has one), GPS loss while driving and the time of day; with Hell or
+     * Dunkel chosen just that, without the sensor.
+     */
     fun startMapTheme() {
+        stopMapTheme()
+        themeShown = true
+        val mode = _mapMode.value
+        if (mode != MapMode.AUTO) {
+            _mapDark.value = mode == MapMode.DARK
+            return
+        }
         val sm = getApplication<Application>().getSystemService(SensorManager::class.java)
         sm?.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sm.registerListener(lightListener, it, SensorManager.SENSOR_DELAY_NORMAL) }
         themeJob?.cancel()
@@ -403,9 +421,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopMapTheme() {
+        themeShown = false
         themeJob?.cancel()
         getApplication<Application>().getSystemService(SensorManager::class.java)?.unregisterListener(lightListener)
         lux = null
+    }
+
+    fun mapMode(m: MapMode) {
+        _mapMode.value = m
+        mapPrefs.edit().putString("mode", m.wire).apply()
+        if (themeShown) startMapTheme()
     }
 
     // ---- corrections (corrections.toml): load from a web address or edit on the phone

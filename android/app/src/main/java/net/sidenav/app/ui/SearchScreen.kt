@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import net.sidenav.app.UiState
 import net.sidenav.app.core.Format
 import net.sidenav.app.core.LatLon
+import net.sidenav.app.core.MapMode
 import net.sidenav.app.core.Place
 import net.sidenav.app.core.Saved
 import net.sidenav.app.core.Side
@@ -77,6 +79,8 @@ fun SearchScreen(
     onStar: (Place, Side, String) -> Unit,
     onUnstar: (LatLon) -> Unit,
     onForget: (LatLon) -> Unit,
+    mapMode: MapMode,
+    onMapMode: (MapMode) -> Unit,
     /** Opens "maps", "corrections", "voice" or "licences". */
     onOpen: (String) -> Unit,
 ) {
@@ -85,12 +89,15 @@ fun SearchScreen(
             Text("Wohin?", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Box {
                 var menu by remember { mutableStateOf(false) }
+                var look by remember { mutableStateOf(false) }
                 TextButton(onClick = { menu = true }) { Text("Menü ▾", fontSize = 15.sp, color = C.muted) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     listOf("maps" to "Karten", "corrections" to "Korrekturen", "voice" to "Sprachausgabe", "licences" to "Lizenzen").forEach { (id, label) ->
                         DropdownMenuItem(text = { Text(label, fontSize = 17.sp) }, onClick = { menu = false; onOpen(id) })
                     }
+                    DropdownMenuItem(text = { Text("Kartenansicht: ${mapMode.label}", fontSize = 17.sp) }, onClick = { menu = false; look = true })
                 }
+                if (look) MapModeDialog(mapMode, { onMapMode(it); look = false }) { look = false }
             }
         }
         BackHandler(enabled = s.editingStart) { onEditStart(false) }
@@ -270,6 +277,29 @@ private fun SavedRow(
     if (naming) {
         FavouriteDialog(e.name ?: street, null, { onStar(p, e.side, it); naming = false }) { naming = false }
     }
+}
+
+/** Kartenansicht: light or dark map by itself (Automatisch), or always Hell / Dunkel. */
+@Composable
+private fun MapModeDialog(mode: MapMode, onPick: (MapMode) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kartenansicht", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                MapMode.entries.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected = m == mode, role = Role.RadioButton) { onPick(m) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = m == mode, onClick = null)
+                        Text(m.label, Modifier.padding(start = 12.dp), fontSize = 17.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen", fontSize = 16.sp) } },
+    )
 }
 
 /** Name a favourite (the address at first); [onRemove] is offered when it is one already. */

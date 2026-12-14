@@ -6,6 +6,15 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 
+/** The user's choice in "Karte": [AUTO] follows [MapTheme], the others fix the look. [wire]: as stored. */
+enum class MapMode(val wire: String, val label: String) {
+    AUTO("auto", "Automatisch"), LIGHT("light", "Hell"), DARK("dark", "Dunkel");
+
+    companion object {
+        fun of(s: String?): MapMode = entries.firstOrNull { it.wire == s } ?: AUTO
+    }
+}
+
 /**
  * Light or dark map. Dark at night: from the end of civil twilight to its start (the sun 6° below the horizon at
  * [update]'s position). By day dark too while it is dark around the phone: the light sensor below [DARK_LUX] for
