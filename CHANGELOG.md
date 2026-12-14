@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number on the same side of the street, then the street, marked "Hausnummer 37 nicht gefunden – nächste: 35" or
   "… – Straße"; for a street the town does not have, the town ("Straße nicht gefunden – Ort") and the street in other
   towns. The note also shows on the route overview. A street or town has no side, so it is routed with any side.
+- "Fahrt" shows the posted speed limit as a round sign above your speed, also in "Simulieren" and while the
+  position is estimated in a tunnel. When you drive more than 5 km/h above it for a few seconds, the speed box turns
+  red (no sound). Where the map has no limit, no limit (motorways) or walking pace, no sign shows.
 
 ### Fixed
 
