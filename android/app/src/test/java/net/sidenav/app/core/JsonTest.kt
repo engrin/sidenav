@@ -52,7 +52,8 @@ class JsonTest {
                "steps":[{"kind":"arrive","modifier":null,"road":"Plinganserstraße","exit":null,
                  "location":{"lat":48.10,"lon":11.54},"at_m":56800.0,"distance_m":0.0,"bearing_before":10.0,
                  "bearing_after":10.0,"text":"Sie haben Ihr Ziel erreicht. Es befindet sich rechts."}],
-               "arrive_side":"right","requested_side":"right","side_satisfied":true,"target_street_found":true}}"""
+               "arrive_side":"right","requested_side":"right","side_satisfied":true,"target_street_found":true,
+               "limits":[[0.0,0],[456.9,60],[4056.1,255]]}}"""
         )
         assertTrue(r is RouteResult.Ok)
         val route = (r as RouteResult.Ok).route
@@ -60,6 +61,7 @@ class JsonTest {
         assertEquals(2, route.geometry.size)
         assertNull(route.steps[0].modifier)
         assertEquals(true, route.targetStreetFound)
+        assertEquals(listOf(LimitChange(0.0, 0), LimitChange(456.9, 60), LimitChange(4056.1, 255)), route.limits)
     }
 
     @Test

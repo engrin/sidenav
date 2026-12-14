@@ -3,6 +3,7 @@ package net.sidenav.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,18 +97,23 @@ fun NavScreen(
             }
         }
 
-        // speed (left) and voice on/off (right), above the bottom bar
+        // limit sign and speed (left), voice on/off (right), above the bottom bar
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 96.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             if (st != null) {
-                Column(
-                    Modifier.background(C.bg, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("${(st.speed * 3.6).roundToInt()}", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("km/h", fontSize = 12.sp, color = C.muted)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    n.limit?.let { LimitSign(it) }
+                    // red while too fast for the sign (core/SpeedLimit.kt OverSpeed)
+                    Column(
+                        Modifier.background(if (n.overLimit) SignRed else C.bg, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("${(st.speed * 3.6).roundToInt()}", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("km/h", fontSize = 12.sp, color = if (n.overLimit) C.text else C.muted)
+                    }
                 }
             }
             Box(Modifier.weight(1f))
@@ -118,6 +125,20 @@ fun NavScreen(
         }
 
         BottomBar(n, onSpeedup) { confirmStop = true }
+    }
+}
+
+private val SignRed = Color(0xFFD7262E)
+
+/** A German speed limit sign: white disc, red ring, black number. */
+@Composable
+private fun LimitSign(kmh: Int) {
+    Box(
+        Modifier.size(58.dp).background(Color.White, CircleShape).border(6.dp, SignRed, CircleShape)
+            .semantics { contentDescription = "Höchstgeschwindigkeit $kmh" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("$kmh", color = Color(0xFF111111), fontSize = if (kmh >= 100) 21.sp else 24.sp, fontWeight = FontWeight.Bold)
     }
 }
 
