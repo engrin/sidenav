@@ -163,11 +163,20 @@ fun SearchScreen(
             items(s.results) { p -> ResultRow(p, s, onChoose) }
         }
         s.destination?.let { d ->
-            Text("Ziel auf welcher Straßenseite?", fontSize = 15.sp, color = C.muted)
-            SidePicker(s.side, onSide)
-            Text(sideHint.getValue(s.side), fontSize = 14.sp, color = C.muted)
-            if (d.targetStreet == null) {
-                Text("Für einen Ort gibt es keine Straße: die Route endet an der nächsten Straße.", fontSize = 14.sp, color = C.muted)
+            if (d.sideMatters) {
+                Text("Ziel auf welcher Straßenseite?", fontSize = 15.sp, color = C.muted)
+                SidePicker(s.side, onSide)
+                Text(sideHint.getValue(s.side), fontSize = 14.sp, color = C.muted)
+                if (d.targetStreet == null) {
+                    Text("Für einen Ort gibt es keine Straße: die Route endet an der nächsten Straße.", fontSize = 14.sp, color = C.muted)
+                }
+            } else {
+                // the point lies on the street or is a town's centre: no side to pick
+                Text(
+                    if (d.targetStreet == null) "Für einen Ort gibt es keine Straße: die Route endet an der nächsten Straße, Seite egal."
+                    else "Nur die Straße ist bekannt, kein Haus: Ankunft auf beliebiger Seite.",
+                    fontSize = 14.sp, color = C.muted,
+                )
             }
         }
         val haveStart = s.start != null || s.position != null
@@ -206,6 +215,7 @@ private fun ResultRow(p: Place, s: UiState, onChoose: (Place) -> Unit) {
             Text(p.label.substringBefore(", "), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val town = listOfNotNull(p.postcode, p.city).joinToString(" ")
             Text(listOf(town, Format.kind(p)).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 14.sp, color = C.muted, maxLines = 1)
+            p.hint?.let { Text(it, fontSize = 14.sp, color = C.text, maxLines = 2) }
         }
         s.position?.let { Text(Format.distance(Format.metres(it, p.point)), fontSize = 14.sp, color = C.muted) }
     }
@@ -253,7 +263,7 @@ private fun SavedRow(
             )
             val town = listOfNotNull(p.postcode, p.city).joinToString(" ")
             val detail = if (off) "Außerhalb der geladenen Karte"
-            else listOfNotNull(street.takeIf { favourite && it != e.name }, town.ifEmpty { null }, "Seite ${Format.side(e.side)}").joinToString(" · ")
+            else listOfNotNull(street.takeIf { favourite && it != e.name }, town.ifEmpty { null }, "Seite ${Format.side(p.sideFor(e.side))}").joinToString(" · ")
             Text(detail, fontSize = 14.sp, color = C.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!off) s.position?.let { Text(Format.distance(Format.metres(it, p.point)), fontSize = 14.sp, color = C.muted) }

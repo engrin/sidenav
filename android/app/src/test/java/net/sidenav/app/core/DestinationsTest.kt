@@ -66,4 +66,15 @@ class DestinationsTest {
         val text = JSONObject().put("recents", JSONArray().put(JSONObject().put("side", "left")).put(good)).toString()
         assertEquals(listOf(home), Destinations.parse(text).recents)
     }
+
+    @Test
+    fun fallbackKeepsHintAndSide() {
+        val street = Saved(
+            place("Saarburgstraße, 86899 Landsberg am Lech", 48.04, 10.87, "Saarburgstraße")
+                .copy(kind = PlaceKind.STREET, housenumber = null, sideMatters = false, hint = "Hausnummer 37 nicht gefunden – Straße"),
+            Side.RIGHT,
+        )
+        val back = Destinations.parse(Destinations().visited(street).toJson()).recents.single()
+        assertEquals(street, back)
+    }
 }

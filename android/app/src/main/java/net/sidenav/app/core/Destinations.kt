@@ -75,6 +75,8 @@ data class Destinations(val favourites: List<Saved> = emptyList(), val recents: 
             put("city", p.city ?: JSONObject.NULL)
             put("osm_tag", p.osmTag)
             put("target_street", p.targetStreet ?: JSONObject.NULL)
+            put("side_matters", p.sideMatters)
+            put("hint", p.hint ?: JSONObject.NULL)
         }
     }
 }

@@ -25,6 +25,26 @@ class JsonTest {
     }
 
     @Test
+    fun fallbackPlaces() {
+        val p = Json.places(
+            """[{"kind":"street","label":"Saarburgstraße, 86899 Landsberg am Lech","lat":48.04,"lon":10.87,
+               "name":"Saarburgstraße","street":"Saarburgstraße","housenumber":null,"postcode":"86899",
+               "city":"Landsberg am Lech","osm_tag":"highway=residential","target_street":"Saarburgstraße",
+               "side_matters":false,"hint":"Hausnummer 37 nicht gefunden – Straße"}]"""
+        )[0]
+        assertEquals("Hausnummer 37 nicht gefunden – Straße", p.hint)
+        assertEquals(false, p.sideMatters)
+        assertEquals(Side.ANY, p.sideFor(Side.LEFT))
+        // saved before these fields existed: no hint, the side from the kind
+        val old = Json.place(org.json.JSONObject("""{"kind":"street","label":"X","lat":1.0,"lon":2.0,"name":"X","street":"X",
+            "housenumber":null,"postcode":null,"city":null,"osm_tag":"highway=residential","target_street":"X"}"""))
+        assertNull(old.hint)
+        assertEquals(false, old.sideMatters)
+        val address = old.copy(kind = PlaceKind.ADDRESS, sideMatters = true)
+        assertEquals(Side.LEFT, address.sideFor(Side.LEFT))
+    }
+
+    @Test
     fun routeOk() {
         val r = Json.routeResult(
             """{"ok":true,"route":{"distance_m":56800.0,"duration_s":2520.0,

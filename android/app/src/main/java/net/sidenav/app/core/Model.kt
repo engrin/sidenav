@@ -29,7 +29,14 @@ data class Place(
     val osmTag: String,
     /** The street the route must end on; null for towns and villages. */
     val targetStreet: String?,
-)
+    /** False when the point is only somewhere on the street or a town's centre: routed with [Side.ANY]. */
+    val sideMatters: Boolean = kind == PlaceKind.ADDRESS || kind == PlaceKind.POI,
+    /** Set when this stands in for what was typed: "Hausnummer 37 nicht gefunden – Straße". */
+    val hint: String? = null,
+) {
+    /** The side to ask the router for: the one picked, unless the point has no side. */
+    fun sideFor(picked: Side): Side = if (sideMatters) picked else Side.ANY
+}
 
 data class Step(
     val kind: String,
@@ -90,23 +97,28 @@ object Json {
         return (0 until a.length()).map { place(a.getJSONObject(it)) }
     }
 
-    fun place(o: JSONObject) = Place(
-        kind = when (o.getString("kind")) {
-            "address" -> PlaceKind.ADDRESS
-            "street" -> PlaceKind.STREET
-            "locality" -> PlaceKind.LOCALITY
-            else -> PlaceKind.POI
-        },
-        label = o.getString("label"),
-        point = LatLon(o.getDouble("lat"), o.getDouble("lon")),
-        name = o.getString("name"),
-        street = o.str("street"),
-        housenumber = o.str("housenumber"),
-        postcode = o.str("postcode"),
-        city = o.str("city"),
-        osmTag = o.getString("osm_tag"),
-        targetStreet = o.str("target_street"),
-    )
+    fun place(o: JSONObject): Place {
+        val p = Place(
+            kind = when (o.getString("kind")) {
+                "address" -> PlaceKind.ADDRESS
+                "street" -> PlaceKind.STREET
+                "locality" -> PlaceKind.LOCALITY
+                else -> PlaceKind.POI
+            },
+            label = o.getString("label"),
+            point = LatLon(o.getDouble("lat"), o.getDouble("lon")),
+            name = o.getString("name"),
+            street = o.str("street"),
+            housenumber = o.str("housenumber"),
+            postcode = o.str("postcode"),
+            city = o.str("city"),
+            osmTag = o.getString("osm_tag"),
+            targetStreet = o.str("target_street"),
+            hint = if (o.has("hint")) o.str("hint") else null,
+        )
+        // destinations saved before "side_matters" existed keep the default, from the kind
+        return if (o.has("side_matters")) p.copy(sideMatters = o.getBoolean("side_matters")) else p
+    }
 
     fun routeResult(json: String): RouteResult {
         val o = JSONObject(json)

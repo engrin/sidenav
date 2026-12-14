@@ -227,7 +227,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val routes = withContext(Dispatchers.Default) {
                 Optimize.entries.associateWith { o ->
-                    e.route(RouteRequest(from, to.point, s.side, to.targetStreet, o, heading))
+                    e.route(RouteRequest(from, to.point, to.sideFor(s.side), to.targetStreet, o, heading))
                 }
             }
             _state.update { it.copy(routes = routes, routing = false) }
@@ -340,7 +340,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val heading = f.bearing?.takeIf { f.speed > 2 }
             val r = withContext(Dispatchers.Default) {
-                runCatching { e.route(RouteRequest(f.at, n.dest.point, n.side, n.dest.targetStreet, n.optimize, heading)) }.getOrNull()
+                runCatching { e.route(RouteRequest(f.at, n.dest.point, n.dest.sideFor(n.side), n.dest.targetStreet, n.optimize, heading)) }.getOrNull()
             }
             if (_nav.value == null) return@launch
             if (r is RouteResult.Ok) {
