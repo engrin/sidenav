@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Routes no longer turn around through the gap in the middle of a dual carriageway on main roads (announced as
+  "Wenden"); on smaller dual carriageways such a turnaround counts as a U-turn and is only used when it saves a
+  long detour.
+
 ## [0.7] - 2026-12-14
 
 ### Added
