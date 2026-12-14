@@ -65,6 +65,34 @@ class JsonTest {
     }
 
     @Test
+    fun stepWithLanes() {
+        // as the router writes it: Brudermühlstraße, left onto Plinganserstraße (turn:lanes=left|left;through)
+        val r = Json.routeResult(
+            """{"ok":true,"route":{"distance_m":300.0,"duration_s":30.0,
+               "geometry":[{"lat":48.11,"lon":11.53},{"lat":48.11,"lon":11.54}],
+               "steps":[{"kind":"turn","modifier":"left","road":"Plinganserstraße (B 11)","exit":null,
+                 "location":{"lat":48.11,"lon":11.54},"at_m":270.0,"distance_m":30.0,"bearing_before":269.0,
+                 "bearing_after":176.0,"text":"Links abbiegen auf Plinganserstraße (B 11)",
+                 "say":"links abbiegen auf die Plinganserstraße, B elf","say_short":"links abbiegen",
+                 "lanes":[{"dirs":["left"],"ok":true,"use":"left"},{"dirs":["left","through"],"ok":true,"use":"left"},
+                   {"dirs":["through"],"ok":false,"car":false}],"say_lanes":"beide Spuren"},
+                 {"kind":"arrive","modifier":null,"road":"Plinganserstraße","exit":null,
+                 "location":{"lat":48.11,"lon":11.54},"at_m":300.0,"distance_m":0.0,"bearing_before":176.0,
+                 "bearing_after":176.0,"text":"Sie haben Ihr Ziel erreicht.","say":"","say_short":"","say_lanes":""}],
+               "arrive_side":"right","requested_side":"right","side_satisfied":true,"target_street_found":null,
+               "limits":[]}}"""
+        )
+        val steps = (r as RouteResult.Ok).route.steps
+        assertEquals(
+            listOf(Lane(listOf("left"), true, "left"), Lane(listOf("left", "through"), true, "left"), Lane(listOf("through"), false, null, car = false)),
+            steps[0].lanes,
+        )
+        assertEquals("beide Spuren", steps[0].sayLanes)
+        assertNull(steps[1].lanes)
+        assertEquals("", steps[1].sayLanes)
+    }
+
+    @Test
     fun routeFailed() {
         val r = Json.routeResult("""{"ok":false,"error":"no_route","message":"no route found"}""")
         assertEquals(RouteResult.Failed("no_route", "no route found"), r)

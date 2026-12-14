@@ -104,6 +104,19 @@ class NavTest {
     }
 
     @Test
+    fun laneAdviceComesWithTheNearAnnouncementOnly() {
+        val r = route().let { r ->
+            r.copy(steps = r.steps.mapIndexed { i, s -> if (i == 1) s.copy(sayLanes = "die rechte Spur benutzen") else s })
+        }
+        val texts = drive(r).map { it.second }
+        // near (≈20 s before): "In 250 Metern rechts abbiegen auf die Teststraße. Die rechte Spur benutzen."
+        assertTrue(texts.toString(), texts.any { it.matches(Regex("In \\d+ Metern rechts abbiegen auf die Teststraße\\. Die rechte Spur benutzen\\.")) })
+        assertEquals(texts.toString(), 1, texts.count { it.contains("Spur") })
+        // the design's example: "… B elf. Beide Spuren."
+        assertEquals("Beide Spuren.", Navigator.sentence("beide Spuren"))
+    }
+
+    @Test
     fun leavingTheRouteIsNoticedAfterThreeFixes() {
         val nav = Navigator(route())
         assertFalse(nav.update(Fix(p(100.0, 0.0), 13.9, 0.0, 5.0)).first.offRoute)
