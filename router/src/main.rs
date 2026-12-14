@@ -50,6 +50,22 @@ fn fmt_dist(m: f64) -> String {
     if m >= 1000.0 { format!("{:.1} km", m / 1000.0) } else { format!("{:.0} m", (m / 10.0).round() * 10.0) }
 }
 
+/// Lanes as text, left to right: arrows per lane, the lanes to take marked with `*`, bus lanes with `b`
+/// ("|←*|↑|↑→|").
+fn lane_strip(lanes: &[sidenav_router::lanes::Lane]) -> String {
+    let arrow = |d: &str| match d {
+        "left" => "←", "slight_left" => "↖", "sharp_left" => "↙", "through" => "↑", "slight_right" => "↗",
+        "right" => "→", "sharp_right" => "↘", "reverse" => "↶", "merge_to_left" | "merge_to_right" => "⇥", _ => "·",
+    };
+    let mut s = String::from("|");
+    for l in lanes {
+        s += &l.dirs.iter().map(|d| arrow(d)).collect::<String>();
+        s += if l.ok { "*" } else if !l.car { "b" } else { "" };
+        s += "|";
+    }
+    s
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
@@ -59,8 +75,8 @@ fn main() {
             let out = PathBuf::from(need(&args, "--out"));
             match build::build(&pbf, &out, &mut |s| eprintln!("{s}")) {
                 Ok(st) => eprintln!(
-                    "done: {} ways, {} nodes, {} edges ({} on islands), {} of {} turn restrictions mapped, {} signs and lights",
-                    st.ways, st.nodes, st.edges, st.island_edges, st.restrictions_used, st.restrictions, st.controls
+                    "done: {} ways, {} nodes, {} edges ({} on islands), {} of {} turn restrictions mapped, {} signs and lights, lane arrows on {} directed edges ({} lane patterns)",
+                    st.ways, st.nodes, st.edges, st.island_edges, st.restrictions_used, st.restrictions, st.controls, st.lane_dedges, st.lane_patterns
                 ),
                 Err(e) => {
                     eprintln!("build failed: {e}");
@@ -123,6 +139,9 @@ fn main() {
                 for (i, s) in r.steps.iter().enumerate() {
                     let d = if s.distance_m > 0.0 { format!("  ({})", fmt_dist(s.distance_m)) } else { String::new() };
                     println!("{:>3}. {}{}", i + 1, s.text, d);
+                    if let Some(l) = &s.lanes {
+                        println!("     Spuren {}  {}", lane_strip(l), s.say_lanes);
+                    }
                 }
             }
             if let Some(out) = arg(&args, "--geojson") {
