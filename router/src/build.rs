@@ -32,6 +32,8 @@ struct WayAttr {
 struct WayRec {
     id: i64,
     attr: WayAttr,
+    /// lane pattern (`LanePatterns`, with `NO_ARROWS`) forward and backward; u32::MAX = none
+    lanes: [u32; 2],
     name: u32,
     refn: u32,
     first: usize,
@@ -95,6 +97,9 @@ pub struct BuildStats {
     pub restrictions: usize,
     pub restrictions_used: usize,
     pub controls: usize,
+    /// directed edges with lane arrows, and distinct lane patterns
+    pub lane_dedges: usize,
+    pub lane_patterns: usize,
 }
 
 fn parse_maxspeed(v: &str) -> Option<f64> {
@@ -205,6 +210,82 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
         limit_fwd: posted("maxspeed:forward").or(pbase).unwrap_or(0),
         limit_bwd: posted("maxspeed:backward").or(pbase).unwrap_or(0),
     })
+}
+
+/// One lane of `turn:lanes` ("left;through", "none", "") as `lane` bits. Rare values (`slide_left`, `next_right`)
+/// add nothing.
+fn lane_arrows(v: &str) -> u32 {
+    v.split(';')
+        .map(|x| match x.trim() {
+            "through" => lane::THROUGH,
+            "left" => lane::LEFT,
+            "slight_left" => lane::SLIGHT_LEFT,
+            "sharp_left" => lane::SHARP_LEFT,
+            "right" => lane::RIGHT,
+            "slight_right" => lane::SLIGHT_RIGHT,
+            "sharp_right" => lane::SHARP_RIGHT,
+            "reverse" => lane::REVERSE,
+            "merge_to_left" => lane::MERGE_TO_LEFT,
+            "merge_to_right" => lane::MERGE_TO_RIGHT,
+            _ => 0,
+        })
+        .fold(0, |a, b| a | b)
+}
+
+/// The lanes of a way in one driving direction (`fwd`: along the way), left to right as the driver sees them, and
+/// whether they carry arrows. `turn:lanes:forward|backward`, or plain `turn:lanes` when the way is one-way (in
+/// either direction); without arrows the number from `lanes:forward|backward` or `lanes` (a two-way road's even
+/// `lanes` split in half, as the wiki says). Lanes not for cars (`psv:lanes=designated`, `motor_vehicle:lanes=no`)
+/// get `NO_CAR`. None for a single lane.
+fn way_lanes(t: &HashMap<&str, &str>, fwd: bool, oneway: bool) -> Option<(Vec<u32>, bool)> {
+    let dir = if fwd { ":forward" } else { ":backward" };
+    let get = |k: &str| t.get(format!("{k}{dir}").as_str()).or(if oneway { t.get(k) } else { None }).copied();
+    if let Some(v) = get("turn:lanes") {
+        let mut lanes: Vec<u32> = v.split('|').map(lane_arrows).collect();
+        let per = |k: &str| get(k).map(|v| v.split('|').map(str::trim).collect::<Vec<_>>()).filter(|v| v.len() == lanes.len());
+        let car = ["motorcar:lanes", "motor_vehicle:lanes", "vehicle:lanes", "access:lanes"].map(per);
+        let bus = ["psv:lanes", "bus:lanes"].map(per);
+        for (i, l) in lanes.iter_mut().enumerate() {
+            let no_car = match car.iter().flatten().map(|v| v[i]).find(|x| !x.is_empty()) {
+                Some(x) => matches!(x, "no" | "private" | "agricultural" | "forestry" | "delivery" | "emergency" | "bus" | "psv"),
+                None => bus.iter().flatten().any(|v| matches!(v[i], "designated" | "only")),
+            };
+            if no_car {
+                *l |= lane::NO_CAR;
+            }
+        }
+        return (lanes.len() >= 2 && lanes.len() <= 16).then_some((lanes, true));
+    }
+    let n: usize = match get("lanes") {
+        Some(v) => v.trim().parse().ok()?,
+        None if !oneway => t.get("lanes")?.trim().parse::<usize>().ok().filter(|n| n % 2 == 0)? / 2,
+        None => return None,
+    };
+    (n >= 2 && n <= 16).then(|| (vec![0; n], false))
+}
+
+/// Lane patterns, each stored once (`S_LANE_FIRST`, `S_LANE_MASK`).
+struct LanePatterns {
+    index: HashMap<Vec<u32>, u32>,
+    first: Vec<u32>,
+    masks: Vec<u32>,
+}
+
+impl LanePatterns {
+    fn get(&mut self, lanes: Option<(Vec<u32>, bool)>) -> u32 {
+        let Some((v, arrows)) = lanes else { return u32::MAX };
+        let k = match self.index.get(&v) {
+            Some(&k) => k,
+            None => {
+                let k = self.first.len() as u32 - 1;
+                self.masks.extend_from_slice(&v);
+                self.first.push(self.masks.len() as u32);
+                self.index.insert(v, k);
+                k
+            }
+        };
+        if arrows { k } else { k | NO_ARROWS }
+    }
 }
 
 fn restriction(r: &osmpbf::Relation) -> Option<Restriction> {
@@ -339,6 +420,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     let mut refs: Vec<i64> = Vec::new();
     let mut restrictions: Vec<Restriction> = Vec::new();
     let mut names = Names::new();
+    let mut pats = LanePatterns { index: HashMap::new(), first: vec![0], masks: Vec::new() };
     ElementReader::from_path(pbf)?.for_each(|el| match el {
         Element::Way(w) => {
             let tags: HashMap<&str, &str> = w.tags().collect();
@@ -351,7 +433,12 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                 }
                 let name = names.get(tags.get("name").copied().unwrap_or(""));
                 let refn = names.get(tags.get("ref").copied().unwrap_or(""));
-                ways.push(WayRec { id: w.id(), attr, name, refn, first, last: refs.len() });
+                let (f, b) = (attr.speed_fwd > 0, attr.speed_bwd > 0);
+                let lanes = [
+                    if f { pats.get(way_lanes(&tags, true, !b)) } else { u32::MAX },
+                    if b { pats.get(way_lanes(&tags, false, !f)) } else { u32::MAX },
+                ];
+                ways.push(WayRec { id: w.id(), attr, lanes, name, refn, first, last: refs.len() });
             }
         }
         Element::Relation(r) => {
@@ -430,6 +517,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     let mut e_name = Vec::new();
     let mut e_ref = Vec::new();
     let mut e_way = Vec::new();
+    let mut e_lanes: Vec<(u32, u32)> = Vec::new(); // (directed edge, lane pattern)
     let mut geom_first = vec![0u32];
     let (mut geom_lat, mut geom_lon) = (Vec::new(), Vec::new());
     let mut pending: Vec<(i32, i32)> = Vec::new();
@@ -488,6 +576,11 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                         }
                         geom_first.push(geom_lat.len() as u32);
                         let e = (e_from.len() - 1) as u32;
+                        for d in 0..2 {
+                            if w.lanes[d] != u32::MAX {
+                                e_lanes.push((e * 2 + d as u32, w.lanes[d]));
+                            }
+                        }
                         for &(at, kind, dir) in &pending_ctrl {
                             let dirs: &[u32] = match dir {
                                 CtrlDir::Forward => &[0],
@@ -748,6 +841,10 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     s.set_u32(S_GRID_EDGE, &grid_edge);
     s.set_u32(S_CTRL_DEDGE, &ctrl.iter().map(|c| c.0).collect::<Vec<_>>());
     s.set_u32(S_CTRL_KIND, &ctrl.iter().map(|c| c.1 as u32).collect::<Vec<_>>());
+    s.set_u32(S_LANE_DEDGE, &e_lanes.iter().map(|c| c.0).collect::<Vec<_>>());
+    s.set_u32(S_LANE_PAT, &e_lanes.iter().map(|c| c.1).collect::<Vec<_>>());
+    s.set_u32(S_LANE_FIRST, &pats.first);
+    s.set_u32(S_LANE_MASK, &pats.masks);
     s.write(out, grid)?;
     log(&format!("wrote {} ({:.1?})", out.display(), t0.elapsed()));
 
@@ -759,6 +856,8 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
         restrictions: restrictions.len(),
         restrictions_used: used,
         controls: ctrl.len(),
+        lane_dedges: e_lanes.iter().filter(|l| l.1 & NO_ARROWS == 0).count(),
+        lane_patterns: pats.first.len() - 1,
     })
 }
 
@@ -809,6 +908,37 @@ mod tests {
         assert!(!way_attr(&t).unwrap().destination);
         let t = HashMap::from([("highway", "track"), ("motor_vehicle", "agricultural")]);
         assert!(way_attr(&t).is_none());
+    }
+
+    #[test]
+    fn turn_lanes_from_the_wiki() {
+        use lane::*;
+        let l = |tags: &[(&str, &str)], fwd, oneway| way_lanes(&tags.iter().copied().collect(), fwd, oneway);
+        // Key:turn examples
+        assert_eq!(l(&[("turn:lanes", "left|through|right")], true, true), Some((vec![LEFT, THROUGH, RIGHT], true)));
+        let two_way = [("turn:lanes:forward", "left|through;right"), ("turn:lanes:backward", "through|through;right")];
+        assert_eq!(l(&two_way, true, false), Some((vec![LEFT, THROUGH | RIGHT], true)));
+        assert_eq!(l(&two_way, false, false), Some((vec![THROUGH, THROUGH | RIGHT], true)));
+        assert_eq!(l(&[("turn:lanes", "none|none|through;slight_right")], true, true), Some((vec![0, 0, THROUGH | SLIGHT_RIGHT], true)));
+        assert_eq!(l(&[("turn:lanes", "||right")], true, true), Some((vec![0, 0, RIGHT], true)));
+        assert_eq!(l(&[("turn:lanes", "none|none|none|merge_to_left")], true, true), Some((vec![0, 0, 0, MERGE_TO_LEFT], true)));
+        assert_eq!(l(&[("turn:lanes", "slight_left|slight_left;slide_right|slight_right")], true, true),
+            Some((vec![SLIGHT_LEFT, SLIGHT_LEFT, SLIGHT_RIGHT], true)));
+        // a two-way road's plain turn:lanes says nothing about which direction
+        assert_eq!(l(&[("turn:lanes", "left|through")], true, false), None);
+        // oneway=-1: the plain key belongs to the one driving direction
+        assert_eq!(l(&[("turn:lanes", "left|through")], false, true), Some((vec![LEFT, THROUGH], true)));
+        // a bus lane is a lane, but not for cars
+        assert_eq!(l(&[("turn:lanes", "left|through|through"), ("psv:lanes", "||designated")], true, true),
+            Some((vec![LEFT, THROUGH, THROUGH | NO_CAR], true)));
+        assert_eq!(l(&[("turn:lanes", "left|through"), ("bus:lanes", "|designated"), ("motor_vehicle:lanes", "|yes")], true, true),
+            Some((vec![LEFT, THROUGH], true)));
+        // counts only
+        assert_eq!(l(&[("lanes", "3")], true, true), Some((vec![0, 0, 0], false)));
+        assert_eq!(l(&[("lanes", "4")], true, false), Some((vec![0, 0], false)));
+        assert_eq!(l(&[("lanes", "3")], true, false), None);
+        assert_eq!(l(&[("lanes", "3"), ("lanes:forward", "2")], true, false), Some((vec![0, 0], false)));
+        assert_eq!(l(&[("lanes", "1")], true, true), None);
     }
 
     #[test]
