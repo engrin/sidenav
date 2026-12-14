@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Lane advice: where the map has lane arrows, "Fahrt" shows the lanes before the next manoeuvre under the manoeuvre
+  card, the lanes to take in white, and the announcement before the turn says which to use ("Die linke Spur
+  benutzen", "Beide Spuren"). When the next manoeuvre follows at once, it picks the lanes that suit both. Needs maps
+  in the new format 6.
+
 ### Fixed
 
 - Routes no longer turn around through the gap in the middle of a dual carriageway on main roads (announced as
