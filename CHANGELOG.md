@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Favourites: star a destination on the route overview or from the recent list and give it a name ("Zuhause",
   "Arbeit" or your own). Favourites are listed above the recent destinations and can be renamed or removed.
   Destinations outside the installed map are shown greyed.
+- "Menü" → "Kartenansicht": keep the map always light ("Hell") or always dark ("Dunkel") instead of switching by
+  itself ("Automatisch", the default).
+- In tunnels the position keeps moving along the route at your last speed (for up to 3 minutes), so the map,
+  distances and announcements carry on; "Kein GPS-Signal – Position geschätzt" shows meanwhile. When GPS returns,
+  the position follows it again without computing a new route.
 
 ### Fixed
 
