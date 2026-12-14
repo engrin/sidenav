@@ -52,9 +52,55 @@ yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
 test -d "$ANDROID_HOME/ndk/${ANDROID_NDK#ndk;}" || { echo "NDK ${ANDROID_NDK#ndk;} missing: pick a stable one" >&2; exit 1; }
 test -d "$ANDROID_HOME/platforms/${ANDROID_PLATFORM#platforms;}" || { echo "$ANDROID_PLATFORM missing" >&2; exit 1; }
 
+echo "== GitHub CLI"
+if ! command -v gh >/dev/null; then
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    -o /usr/share/keyrings/githubcli-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    > /etc/apt/sources.list.d/github-cli.list
+  apt-get update
+  apt-get install -y --no-install-recommends gh
+fi
+
+echo "== git"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+git config --global --get-all safe.directory | grep -qxF "$REPO" || git config --global --add safe.directory "$REPO"
+for wt in $(git -C "$REPO" worktree list --porcelain | sed -n 's/^worktree //p'); do
+  git config --global --get-all safe.directory | grep -qxF "$wt" || git config --global --add safe.directory "$wt"
+done
+# token from the environment or the repo's .env (gitignored)
+GH_TOKEN="${GH_TOKEN:-$(sed -n 's/^GH_TOKEN=//p' "$REPO/.env" 2>/dev/null)}"
+if [ -n "$GH_TOKEN" ]; then
+  export GH_TOKEN
+  gh auth setup-git
+  # commit as the token's GitHub account, with its noreply address, unless already set
+  if ! git config --global user.name >/dev/null; then
+    login=$(gh api user --jq .login)
+    git config --global user.name "$login"
+    git config --global user.email "$login@users.noreply.github.com"
+  fi
+else
+  echo "no GH_TOKEN (environment or .env): skipped gh auth setup-git and the git identity"
+fi
+
+echo "== Android emulator"
+# only with hardware virtualisation (start the container with --device /dev/kvm)
+if [ -e /dev/kvm ]; then
+  EMULATOR_IMAGE="system-images;android-36;google_apis;x86_64"
+  apt-get install -y --no-install-recommends \
+    libpulse0 libice6 libsm6 libxi6 libdbus-1-3 libdrm2 libxkbfile1 libnss3 libgl1 libegl1
+  "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "emulator" "$EMULATOR_IMAGE"
+  if ! "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" list avd -c | grep -qx sidenav36; then
+    echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n sidenav36 -k "$EMULATOR_IMAGE" -d pixel_5
+  fi
+  "$ANDROID_HOME/emulator/emulator" -accel-check
+else
+  echo "no /dev/kvm: skipped"
+fi
+
 echo "== environment (add to your shell profile)"
 cat <<EOF
 export ANDROID_HOME=$ANDROID_HOME
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK#ndk;}
-export PATH=\$PATH:\$ANDROID_HOME/cmdline-tools/latest/bin:\$ANDROID_HOME/platform-tools
+export PATH=\$PATH:\$ANDROID_HOME/cmdline-tools/latest/bin:\$ANDROID_HOME/platform-tools:\$ANDROID_HOME/emulator
 EOF
