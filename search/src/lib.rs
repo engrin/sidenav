@@ -126,7 +126,8 @@ impl Index {
     /// not have, the town (and the street in other towns). Streets whose name is not the typed one are left out.
     pub fn search(&self, text: &str, near: Option<(f64, f64)>, limit: usize, lang: &str) -> Vec<Place> {
         let typed = Typed::of(text);
-        let mut places = self.tachyon(text, near, limit.max(1), lang);
+        // a few more than asked for, so that reordering can bring one up
+        let mut places = self.tachyon(text, near, limit.max(1) + 10, lang);
         let street = typed.street(&places).cloned();
         if let Some(t) = &street {
             // tachyon also answers with any "…straße" of the town (and stops named after them) when the typed name
@@ -142,6 +143,7 @@ impl Index {
         if places.is_empty() {
             places = self.missing_street(&typed, street.as_deref(), near, lang);
         }
+        rank(&mut places, &typed);
         places.truncate(limit.max(1));
         places
     }
@@ -313,6 +315,8 @@ struct Typed {
     /// Words that look like a street name, folded and without spaces ([`canonical`]): "plinganserstrasse" for
     /// "Plinganser Str". Towns can look so too ("Kaufering"): see [`Typed::street`].
     streets: Vec<String>,
+    /// Folded words of everything typed.
+    folded: Vec<String>,
 }
 
 /// Endings that make a word a street name.
@@ -328,7 +332,7 @@ impl Typed {
             let d = t.chars().take_while(char::is_ascii_digit).count();
             (1..=4).contains(&d) && t.len() - d <= 1 && t[d..].chars().all(|c| c.is_ascii_alphabetic())
         };
-        let mut typed = Typed::default();
+        let mut typed = Typed { folded: tokens.iter().flat_map(|t| words(t)).collect(), ..Typed::default() };
         for (i, t) in tokens.iter().enumerate() {
             if typed.number.is_none() && i > 0 && is_number(t) {
                 typed.number = Some(t.to_string());
@@ -443,6 +447,54 @@ fn metres(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     (x * x + y * y).sqrt() * 6_371_000.0
 }
 
+// ---------------------------------------------------------------- order
+
+/// Things named after a place rather than the place: stops, platforms, railway installations. Driving there is
+/// rarely meant, so they come after the rest unless a stop is asked for.
+const NAMED_AFTER: [&str; 15] = [
+    "highway=bus_stop",
+    "highway=platform",
+    "railway=platform",
+    "railway=tram_stop",
+    "railway=stop",
+    "railway=subway_entrance",
+    "railway=signal_box",
+    "railway=yard",
+    "railway=switch",
+    "railway=signal",
+    "railway=buffer_stop",
+    "railway=crossing",
+    "public_transport=platform",
+    "public_transport=stop_position",
+    "amenity=taxi",
+];
+const STOP_WORDS: [&str; 6] = ["haltestelle", "bushaltestelle", "bus", "tram", "bahnsteig", "gleis"];
+const STATION_WORDS: [&str; 4] = ["bahnhof", "bhf", "hbf", "hauptbahnhof"];
+const STATIONS: [&str; 3] = ["railway=station", "railway=halt", "building=train_station"];
+
+/// Reorders tachyon's answers, keeping its order within each group: a station first when a station is asked for
+/// with a name ("Landsberg Bahnhof": the station "Landsberg (Lech)" before Bahnhofstraße) and it carries the other
+/// words in its name or town; stops and platforms last ("Allianz Arena": not the bus stop first).
+fn rank(places: &mut [Place], typed: &Typed) {
+    let has = |list: &[&str]| typed.folded.iter().any(|w| list.contains(&w.as_str()));
+    let (station_asked, stop_asked) = (has(&STATION_WORDS), has(&STOP_WORDS));
+    let others: Vec<&String> = typed.folded.iter().filter(|w| !STATION_WORDS.contains(&w.as_str())).collect();
+    places.sort_by_key(|p| {
+        let tag = p.osm_tag.as_str();
+        if station_asked && STATIONS.contains(&tag) {
+            let mine: Vec<String> = words(&p.name).into_iter().chain(p.city.iter().flat_map(|c| words(c))).collect();
+            if !others.is_empty() && others.iter().all(|w| mine.iter().any(|m| m.starts_with(w.as_str()))) {
+                return 0;
+            }
+        }
+        if !stop_asked && NAMED_AFTER.contains(&tag) {
+            2
+        } else {
+            1
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,5 +567,26 @@ mod tests {
         p.fallback = Some(Fallback::Town { street: "Nichtexistierendestraße".into() });
         assert_eq!(p.hint().as_deref(), Some("Straße nicht gefunden – Ort"));
         assert!(!p.destination().side_matters);
+    }
+
+    #[test]
+    fn stops_go_last_and_a_named_station_first() {
+        let mut p = vec![
+            poi("Allianz Arena", "highway=bus_stop", "München"),
+            poi("Allianz Arena Gästeparkhaus", "amenity=parking", "München"),
+        ];
+        rank(&mut p, &Typed::of("Allianz Arena"));
+        assert_eq!(p[0].osm_tag, "amenity=parking");
+        // unless a stop is asked for
+        rank(&mut p, &Typed::of("Haltestelle Allianz Arena"));
+        assert_eq!(p[0].osm_tag, "amenity=parking", "kept in tachyon's order");
+        let mut p = vec![
+            poi("Bahnhofstraße", "highway=residential", "Landsberg am Lech"),
+            poi("Bahnhof", "building=train_station", "Schondorf am Ammersee"),
+            poi("Landsberg (Lech)", "railway=station", "Landsberg am Lech"),
+        ];
+        rank(&mut p, &Typed::of("Landsberg Bahnhof"));
+        assert_eq!(p[0].name, "Landsberg (Lech)");
+        assert_eq!(p[1].name, "Bahnhofstraße", "a station elsewhere is not moved up");
     }
 }
