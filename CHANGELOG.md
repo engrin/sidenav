@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7] - 2026-12-14
+
 ### Added
 
 - Recent destinations: "Wohin?" lists the last 15 destinations you computed a route to, with the side you chose,
@@ -120,7 +122,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.6...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.7...HEAD
+[0.7]: https://github.com/engrin/sidenav/compare/v0.6...v0.7
 [0.6]: https://github.com/engrin/sidenav/compare/v0.5...v0.6
 [0.5]: https://github.com/engrin/sidenav/compare/v0.4...v0.5
 [0.4]: https://github.com/engrin/sidenav/compare/v0.3...v0.4
