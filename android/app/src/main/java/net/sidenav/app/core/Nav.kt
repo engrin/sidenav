@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -29,6 +30,8 @@ data class NavState(
     val remainingS: Double,
     val arrived: Boolean,
     val speed: Double,
+    /** No GPS: the position is estimated along the route ([Navigator.coast]). */
+    val estimated: Boolean = false,
 )
 
 /**
@@ -45,6 +48,9 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
     private val cum = DoubleArray(pts.size)
     private var seg = -1 // segment of the last match; -1: search the whole route
     private var along = 0.0
+    private var lastV = 0.0 // speed at the last fix on the route, for [coast]
+    private var coastS = 0.0 // seconds and metres coasted since that fix
+    private var coastM = 0.0
     private var away = 0 // fixes in a row off the route
     private var arrived = false
     private var startSaid = !announceStart
@@ -59,7 +65,6 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
 
     /** Updates the position; returns the new state and what to say now (usually nothing). */
     fun update(f: Fix): Pair<NavState, List<String>> {
-        val speech = mutableListOf<String>()
         val m = match(f)
         val limit = max(OFF_ROUTE_M, f.accuracy * 1.5)
         if (m == null || m.dist > limit) away++ else away = 0
@@ -67,10 +72,44 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
         if (m != null && m.dist <= limit) {
             seg = m.seg
             along = m.along
+            lastV = f.speed
+            coastS = 0.0
+            coastM = 0.0
         }
-        val v = if (f.speed > 1.0) max(f.speed, MIN_SPEED) else TOWN_SPEED
         val end = pts.lastOrNull() ?: f.at
-        if (!arrived && !off && (total - along < ARRIVED_M || Format.metres(f.at, end) < ARRIVED_M)) {
+        return state(f.speed, off, Format.metres(f.at, end) < ARRIVED_M, m?.point ?: f.at, m?.bearing ?: f.bearing ?: 0.0, false)
+    }
+
+    /**
+     * No GPS for [dt] seconds (a tunnel): moves on along the route at the speed of the last fix on it, at most
+     * [COAST_MAX_SPEED], for at most [COAST_MAX_S] in all. Never leaves the route (no off-route), never arrives.
+     * Null (nothing changes) before the first fix on the route, when standing, off the route or after the limit.
+     * The next real fix is matched from the last real one on, so being behind or ahead of the estimate is fine.
+     */
+    fun coast(dt: Double): Pair<NavState, List<String>>? {
+        if (seg < 0 || arrived || away >= OFF_ROUTE_FIXES || lastV <= 1.0 || coastS >= COAST_MAX_S) return null
+        val v = min(lastV, COAST_MAX_SPEED)
+        val to = max(along, min(along + v * min(dt, COAST_MAX_S - coastS), total - ARRIVED_M - 1))
+        coastS += dt
+        coastM += to - along
+        along = to
+        var i = seg
+        while (i < pts.size - 2 && cum[i + 1] <= along) i++
+        val len = cum[i + 1] - cum[i]
+        val t = if (len == 0.0) 0.0 else ((along - cum[i]) / len).coerceIn(0.0, 1.0)
+        val a = pts[i]
+        val b = pts[i + 1]
+        val p = LatLon(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+        return state(v, false, false, p, Format.bearing(a, b), true)
+    }
+
+    /** State and speech at [along]; [atEnd]: the fix is at the route's end. */
+    private fun state(
+        speed: Double, off: Boolean, atEnd: Boolean, point: LatLon, bearing: Double, estimated: Boolean,
+    ): Pair<NavState, List<String>> {
+        val speech = mutableListOf<String>()
+        val v = if (speed > 1.0) max(speed, MIN_SPEED) else TOWN_SPEED
+        if (!arrived && !off && (total - along < ARRIVED_M || atEnd)) {
             arrived = true
             speech += route.steps.last().text
         }
@@ -89,8 +128,8 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
         val remaining = max(0.0, total - along)
         val state = NavState(
             along = along,
-            snapped = m?.point ?: f.at,
-            bearing = m?.bearing ?: f.bearing ?: 0.0,
+            snapped = point,
+            bearing = bearing,
             offRoute = off,
             next = next,
             toNext = toNext,
@@ -98,7 +137,8 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
             remainingM = remaining,
             remainingS = if (total > 0) route.durationS * remaining / total else 0.0,
             arrived = arrived,
-            speed = f.speed,
+            speed = speed,
+            estimated = estimated,
         )
         return state to speech
     }
@@ -152,7 +192,7 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
     private fun match(f: Fix): Match? {
         if (pts.size < 2) return null
         val from = if (seg < 0) 0 else max(0, seg - 2)
-        val ahead = max(300.0, f.speed * 20)
+        val ahead = max(300.0, f.speed * 20) + coastM // after coasting the car may be well ahead of the estimate
         var best: Match? = null
         var bestScore = Double.MAX_VALUE
         var i = from
@@ -199,6 +239,9 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
         const val MIN_SPEED = 8.0
         /** Timing when GPS gives no speed: town speed, 50 km/h. */
         const val TOWN_SPEED = 13.9
+        /** Coasting without GPS ([coast]): at most 130 km/h, for at most 3 minutes. */
+        const val COAST_MAX_SPEED = 36.0
+        const val COAST_MAX_S = 180.0
 
         private fun angle(a: Double, b: Double): Double = abs(((a - b + 540) % 360) - 180)
 

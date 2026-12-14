@@ -129,6 +129,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var navigator: Navigator? = null
     private var navJobs: List<Job> = emptyList()
     private var lastFixAt = 0L
+    private var lastMoveAt = 0L // last fix or coasting step
     private var lastReroute = 0L
 
     private val theme = MapTheme()
@@ -280,6 +281,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         navigator = Navigator(route)
         _nav.value = NavUi(route, dest, s.side, s.optimize, simulating = simulate)
         lastFixAt = System.currentTimeMillis()
+        lastMoveAt = lastFixAt
         NavService.start(getApplication(), dest.label.substringBefore(", "))
         navJobs = listOfNotNull(
             viewModelScope.launch { watchGps() },
@@ -314,6 +316,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val nav = navigator ?: return
         if (n.simulating != simulated) return
         lastFixAt = System.currentTimeMillis()
+        lastMoveAt = lastFixAt
         val (st, say) = nav.update(f)
         if (_voiceOn.value) say.forEach { voice.say(it) }
         _nav.update { it?.copy(state = st, gpsLost = false, lastSaid = say.lastOrNull() ?: it.lastSaid) }
@@ -353,9 +356,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             delay(1000)
             val n = _nav.value ?: return
-            val lost = !n.simulating && System.currentTimeMillis() - lastFixAt > GPS_LOST_MS
+            val now = System.currentTimeMillis()
+            val lost = !n.simulating && now - lastFixAt > GPS_LOST_MS
             if (lost != n.gpsLost) _nav.update { it?.copy(gpsLost = lost) }
+            if (!n.simulating && now - lastFixAt > COAST_AFTER_MS) coast(now)
         }
+    }
+
+    /** No fix for a moment (a tunnel): the position moves on along the route, announcements included. */
+    private fun coast(now: Long) {
+        val nav = navigator ?: return
+        val dt = (now - lastMoveAt) / 1000.0
+        lastMoveAt = now
+        val (st, say) = nav.coast(dt) ?: return
+        if (_voiceOn.value) say.forEach { voice.say(it) }
+        _nav.update { it?.copy(state = st, lastSaid = say.lastOrNull() ?: it.lastSaid) }
     }
 
     /** Plays the route at its average speed (times the speedup), one fix a second. */
@@ -570,5 +585,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val REROUTE_EVERY_MS = 8_000L
         const val GPS_LOST_MS = 6_000L
+        /** Fixes come every second: after this without one, estimate the position along the route. */
+        const val COAST_AFTER_MS = 2_500L
     }
 }
