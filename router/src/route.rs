@@ -446,13 +446,17 @@ fn may_reach(g: &Graph, goal: &[u32], start_edge: u32, opts: &Options, fix: &Res
 pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteError> {
     let fix = corrections::resolve(g, &opts.corrections);
     // search cost of driving directed edge `d`, and of a turn (in distance mode only U-turns keep their penalty)
-    // tracks count three times: the last resort to a farm, never a way round to the side of a public street
+    // tracks count three times their travel time: the last resort to a farm, never a way round to the side of a
+    // public street. In distance mode too, so a track weighs as much against a road at `DIST_SPEED` as it does in
+    // time mode (counted by length it would weigh five times less).
     let cost_of = |d: u32| {
-        let c = match opts.optimize {
+        if g.info(d >> 1).track {
+            return g.d_time(d) * TRACK_FACTOR;
+        }
+        match opts.optimize {
             Optimize::Time => g.d_time(d),
             Optimize::Distance => g.edge_len_m(d >> 1) / DIST_SPEED,
-        };
-        if g.info(d >> 1).track { c * TRACK_FACTOR } else { c }
+        }
     };
     let turn_w = |tc: f64, a: u32, b: u32| if opts.optimize == Optimize::Distance && b != a ^ 1 { 0.0 } else { tc };
     let start = snap(g, from, 250.0).into_iter().next().ok_or(RouteError::NoRoadNearStart)?;
