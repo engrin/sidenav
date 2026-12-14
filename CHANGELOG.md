@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In tunnels the position keeps moving along the route at your last speed (for up to 3 minutes), so the map,
   distances and announcements carry on; "Kein GPS-Signal – Position geschätzt" shows meanwhile. When GPS returns,
   the position follows it again without computing a new route.
+- Search when the exact address is not in the map: for a missing house number, "Wohin?" offers the nearest known
+  number on the same side of the street, then the street, marked "Hausnummer 37 nicht gefunden – nächste: 35" or
+  "… – Straße"; for a street the town does not have, the town ("Straße nicht gefunden – Ort") and the street in other
+  towns. The note also shows on the route overview. A street or town has no side, so it is routed with any side.
 
 ### Fixed
 
@@ -29,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spoken instructions read more naturally: "die Ausfahrt Richtung Ammerseestraße nehmen", "im Kreisverkehr die
   zweite Ausfahrt auf die Landsberger Straße nehmen", "links halten und auf der A 96 bleiben", "auf die Straße
   Am Anger" (names starting with a preposition), and road numbers such as "MÜ 22" and "B 2R" are spoken properly.
+- Search no longer lists unrelated streets of a town when the typed street is not there, nor puts bus stops and
+  platforms first ("Allianz Arena": the car park before the bus stop); "Landsberg Bahnhof" finds the station first.
 
 ## [0.6] - 2026-12-13
 
