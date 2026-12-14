@@ -35,12 +35,14 @@ import net.sidenav.app.core.LatLon
 import net.sidenav.app.core.MapMode
 import net.sidenav.app.core.MapTheme
 import net.sidenav.app.core.Optimize
+import net.sidenav.app.core.OverSpeed
 import net.sidenav.app.core.Place
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.RouteRequest
 import net.sidenav.app.core.RouteResult
 import net.sidenav.app.core.Saved
 import net.sidenav.app.core.Side
+import net.sidenav.app.core.SpeedLimit
 import java.io.File
 
 /** Where the region files live: the app's own folder on shared storage, reachable over USB and `adb push`. */
@@ -107,6 +109,9 @@ data class NavUi(
     val simulating: Boolean = false,
     val speedup: Int = 1,
     val lastSaid: String? = null,
+    /** The speed limit sign at the position (null: none to show), and whether the driver is too fast for it. */
+    val limit: Int? = null,
+    val overLimit: Boolean = false,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -127,6 +132,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _voiceOn = MutableStateFlow(voicePrefs.getBoolean("on", true))
     val voiceOn: StateFlow<Boolean> = _voiceOn
     private var navigator: Navigator? = null
+    private var overSpeed = OverSpeed()
     private var navJobs: List<Job> = emptyList()
     private var lastFixAt = 0L
     private var lastMoveAt = 0L // last fix or coasting step
@@ -279,6 +285,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dest = s.destination ?: return
         stopNav()
         navigator = Navigator(route)
+        overSpeed = OverSpeed()
         _nav.value = NavUi(route, dest, s.side, s.optimize, simulating = simulate)
         lastFixAt = System.currentTimeMillis()
         lastMoveAt = lastFixAt
@@ -319,7 +326,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastMoveAt = lastFixAt
         val (st, say) = nav.update(f)
         if (_voiceOn.value) say.forEach { voice.say(it) }
-        _nav.update { it?.copy(state = st, gpsLost = false, lastSaid = say.lastOrNull() ?: it.lastSaid) }
+        val (limit, over) = limit(nav, st)
+        _nav.update { it?.copy(state = st, gpsLost = false, lastSaid = say.lastOrNull() ?: it.lastSaid, limit = limit, overLimit = over) }
         if (st.arrived) {
             navJobs.forEach { it.cancel() }
             navJobs = emptyList()
@@ -370,7 +378,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastMoveAt = now
         val (st, say) = nav.coast(dt) ?: return
         if (_voiceOn.value) say.forEach { voice.say(it) }
-        _nav.update { it?.copy(state = st, lastSaid = say.lastOrNull() ?: it.lastSaid) }
+        val (limit, over) = limit(nav, st)
+        _nav.update { it?.copy(state = st, lastSaid = say.lastOrNull() ?: it.lastSaid, limit = limit, overLimit = over) }
+    }
+
+    /** The limit sign at the (matched or estimated) position, none off the route, and whether the driver is above it. */
+    private fun limit(nav: Navigator, st: NavState): Pair<Int?, Boolean> {
+        val limit = if (st.offRoute) null else SpeedLimit.at(nav.route.limits, st.along)
+        return limit to overSpeed.update(System.currentTimeMillis(), st.speed * 3.6, limit)
     }
 
     /** Plays the route at its average speed (times the speedup), one fix a second. */

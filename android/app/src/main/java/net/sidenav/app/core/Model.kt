@@ -64,6 +64,8 @@ data class Route(
     val requestedSide: Side,
     val sideSatisfied: Boolean,
     val targetStreetFound: Boolean?,
+    /** Posted speed limits along the route, as change points (see [SpeedLimit]). */
+    val limits: List<LimitChange> = emptyList(),
 )
 
 sealed interface RouteResult {
@@ -126,6 +128,7 @@ object Json {
         val r = o.getJSONObject("route")
         val geo = r.getJSONArray("geometry")
         val steps = r.getJSONArray("steps")
+        val limits = r.getJSONArray("limits")
         return RouteResult.Ok(
             Route(
                 distanceM = r.getDouble("distance_m"),
@@ -136,6 +139,9 @@ object Json {
                 requestedSide = Side.of(r.str("requested_side")) ?: Side.ANY,
                 sideSatisfied = r.getBoolean("side_satisfied"),
                 targetStreetFound = if (r.isNull("target_street_found")) null else r.getBoolean("target_street_found"),
+                limits = (0 until limits.length()).map { i ->
+                    limits.getJSONArray(i).let { LimitChange(it.getDouble(0), it.getInt(1)) }
+                },
             )
         )
     }
