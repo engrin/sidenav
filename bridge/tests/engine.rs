@@ -90,3 +90,15 @@ fn corrections_are_checked_against_the_roads() {
     assert_eq!(bad["ok"], false);
     assert!(bad["message"].as_str().unwrap().contains("stopp"), "{bad}");
 }
+
+#[test]
+fn route_carries_the_posted_limits() {
+    let Some(e) = engine() else { return };
+    let req = r#"{"from":[48.04981,10.87764],"to":[48.09204,11.50776],"side":"any","optimize":"time"}"#;
+    let r: Value = serde_json::from_str(&e.route(req)).unwrap();
+    let l = r["route"]["limits"].as_array().unwrap();
+    // [[from_m, kmh], …] from 0 m; the A 96 has stretches without a limit (255)
+    assert_eq!(l[0][0], 0.0, "{l:?}");
+    assert!(l.iter().all(|x| x.as_array().unwrap().len() == 2));
+    assert!(l.iter().any(|x| x[1] == 255) && l.iter().any(|x| x[1] == 30), "{l:?}");
+}

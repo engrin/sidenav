@@ -106,6 +106,9 @@ pub struct Route {
     pub side_satisfied: bool,
     /// Whether the given target street was found near the destination (`None`: no street given).
     pub target_street_found: Option<bool>,
+    /// Posted speed limits along the route, `[from_m, kmh]`: the limit from `from_m` metres on until the next entry.
+    /// 0 = not mapped, 255 ([`crate::format::LIMIT_NONE`]) = no limit. Starts at 0; neighbours differ.
+    pub limits: Vec<(f64, u8)>,
 }
 
 /// Two decisions closer than this are one manoeuvre for the driver (crossing the gap of a dual carriageway).
@@ -492,7 +495,22 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         requested_side: side,
         side_satisfied: path.side_satisfied,
         target_street_found: path.target_street_found,
+        limits: limits(g, &path.dedges, &lens),
     }
+}
+
+/// The posted limit of each driven piece, as change points along the route (see [`Route::limits`]).
+fn limits(g: &Graph, dedges: &[u32], lens: &[f64]) -> Vec<(f64, u8)> {
+    let mut out: Vec<(f64, u8)> = Vec::new();
+    let mut at = 0.0;
+    for (&d, &l) in dedges.iter().zip(lens) {
+        let v = g.maxspeed(d).unwrap_or(0);
+        if l > 0.0 && out.last().map(|x| x.1) != Some(v) {
+            out.push(((at * 10.0_f64).round() / 10.0, v));
+        }
+        at += l;
+    }
+    out
 }
 
 #[cfg(test)]
