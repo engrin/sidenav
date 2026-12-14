@@ -19,6 +19,7 @@ struct WayAttr {
     link: bool,
     roundabout: bool,
     driveway: bool,
+    destination: bool,
     speed_fwd: u8,
     speed_bwd: u8,
     tunnel: bool,
@@ -162,15 +163,12 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
         return None;
     }
     // the most specific access tag wins
-    for key in ["motorcar", "motor_vehicle", "vehicle", "access"] {
-        if let Some(v) = t.get(key) {
-            match *v {
-                "no" | "private" | "agricultural" | "forestry" | "delivery" | "emergency" | "bus" | "psv" => {
-                    return None
-                }
-                _ => break,
-            }
-        }
+    let access = ["motorcar", "motor_vehicle", "vehicle", "access"].iter().find_map(|k| t.get(k)).copied();
+    if matches!(
+        access,
+        Some("no" | "private" | "agricultural" | "forestry" | "delivery" | "emergency" | "bus" | "psv")
+    ) {
+        return None;
     }
     let roundabout = matches!(t.get("junction").copied(), Some("roundabout" | "circular"));
     let (mut fwd, mut bwd) = (true, true);
@@ -198,6 +196,9 @@ fn way_attr(t: &HashMap<&str, &str>) -> Option<WayAttr> {
         roundabout,
         track: hw == "track",
         driveway: hw == "track" || (cls == class::SERVICE && t.get("service") == Some(&"driveway")),
+        destination: cls == class::SERVICE
+            && (matches!(access, Some("destination" | "customers"))
+                || matches!(t.get("service").copied(), Some("parking_aisle" | "drive-through"))),
         speed_fwd: if fwd { to_u8(sf) } else { 0 },
         speed_bwd: if bwd { to_u8(sb) } else { 0 },
         tunnel: matches!(t.get("tunnel").copied(), Some("yes" | "building_passage" | "avalanche_protector")),
@@ -473,6 +474,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                             link: w.attr.link,
                             island: false,
                             driveway: w.attr.driveway,
+                            destination: w.attr.destination,
                             tunnel: w.attr.tunnel,
                             track: w.attr.track,
                         });
@@ -794,6 +796,17 @@ mod tests {
         let t = HashMap::from([("highway", "track")]);
         let a = way_attr(&t).unwrap();
         assert!(a.driveway && a.track);
+        let t = HashMap::from([("highway", "service"), ("access", "destination"), ("oneway", "yes")]);
+        assert!(way_attr(&t).unwrap().destination);
+        let t = HashMap::from([("highway", "service"), ("service", "parking_aisle")]);
+        assert!(way_attr(&t).unwrap().destination);
+        let t = HashMap::from([("highway", "service"), ("access", "customers"), ("motor_vehicle", "yes")]);
+        assert!(!way_attr(&t).unwrap().destination);
+        // Anlieger roads lead to whole quarters; only service roads are kept to their own destinations
+        let t = HashMap::from([("highway", "residential"), ("access", "destination")]);
+        assert!(!way_attr(&t).unwrap().destination);
+        let t = HashMap::from([("highway", "service"), ("service", "alley")]);
+        assert!(!way_attr(&t).unwrap().destination);
         let t = HashMap::from([("highway", "track"), ("motor_vehicle", "agricultural")]);
         assert!(way_attr(&t).is_none());
     }
