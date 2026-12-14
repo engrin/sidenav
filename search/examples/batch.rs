@@ -266,6 +266,15 @@ fn main() {
                     rec["detour"] = json!(if straight > 1.0 { r.distance_m / straight } else { 0.0 });
                     rec["uturn_steps"] = json!(uturn_steps);
                     rec["last_road"] = json!(last_road);
+                    // lane advice: per manoeuvre the lanes on its approach (0 = not mapped), whether they have arrows,
+                    // and the advice given
+                    rec["lanes"] = json!(r
+                        .steps
+                        .iter()
+                        .filter(|s| !matches!(s.kind, sidenav_router::guide::Kind::Depart | sidenav_router::guide::Kind::Arrive))
+                        .map(|s| json!({"kind": s.kind, "n": s.approach_lanes, "arrows": s.approach_arrows,
+                            "advice": s.lanes.is_some(), "say": s.say_lanes, "lat": s.location.lat, "lon": s.location.lon}))
+                        .collect::<Vec<_>>());
                     rec["instructions"] = json!(r.steps.iter().map(|s| format!("{} [{:.0} m]", s.text, s.distance_m)).collect::<Vec<_>>());
                     // ---- the same search again, untimed, for the edges behind the route
                     if let Ok(path) = route::route(&g, pf, P::new(dest.lat, dest.lon), &opts) {
