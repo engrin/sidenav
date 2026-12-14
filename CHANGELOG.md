@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   long detour.
 - The shortest route avoids farm tracks as much as the fastest one does, so it less often ends on a track instead of
   the street with the destination on the chosen side.
+- Routes no longer turn around through a petrol station forecourt, car park or drive-through, nor cut through one;
+  a destination inside one is still reached. Needs maps in the new format 6.
 
 ## [0.7] - 2026-12-14
 

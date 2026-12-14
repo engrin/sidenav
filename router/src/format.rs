@@ -12,7 +12,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
-pub const VERSION: u32 = 5;
+/// 6: `EdgeInfo::destination` (bit 26 of the edge info); a format-5 file lacks it and is refused, not misread.
+pub const VERSION: u32 = 6;
 const HEADER: usize = 64;
 
 pub const S_NODE_LAT: usize = 0; // i32[n] degrees * 1e7
@@ -94,6 +95,10 @@ pub struct EdgeInfo {
     pub tunnel: bool,
     /// a farm or field track (`highway=track`, also flagged `driveway`): no side demand when arriving on it
     pub track: bool,
+    /// a service road only for those going there (`access=destination|customers`, `service=parking_aisle|
+    /// drive-through`: car parks, petrol station forecourts): like a driveway, only the first or last piece of a
+    /// route, never a way through nor a loop to turn around (format 6)
+    pub destination: bool,
 }
 
 impl EdgeInfo {
@@ -107,6 +112,7 @@ impl EdgeInfo {
             | (self.driveway as u32) << 23
             | (self.tunnel as u32) << 24
             | (self.track as u32) << 25
+            | (self.destination as u32) << 26
     }
     pub fn unpack(v: u32) -> EdgeInfo {
         EdgeInfo {
@@ -119,6 +125,7 @@ impl EdgeInfo {
             driveway: v >> 23 & 1 == 1,
             tunnel: v >> 24 & 1 == 1,
             track: v >> 25 & 1 == 1,
+            destination: v >> 26 & 1 == 1,
         }
     }
     pub fn speed(&self, dir: u32) -> u8 {
