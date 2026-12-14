@@ -91,7 +91,7 @@ fun NavScreen(
             when {
                 n.rerouting -> Notice("Neue Route wird berechnet …")
                 st?.offRoute == true -> Notice("Abseits der Route")
-                n.gpsLost && st != null -> Notice("Kein GPS-Signal")
+                n.gpsLost && st != null -> Notice(if (st.estimated) "Kein GPS-Signal – Position geschätzt" else "Kein GPS-Signal")
             }
         }
 
