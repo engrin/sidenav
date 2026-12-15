@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,14 +42,14 @@ fun VoiceScreen(
             Column(Modifier.fillMaxWidth().background(C.surface, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Sprachansagen", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Switch(checked = on, onCheckedChange = onToggle)
+                    SideSwitch(checked = on, onCheckedChange = onToggle)
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Fahrspur ansagen", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text("„Die linke Spur benutzen“ – die Spuren zeigt die Fahrt immer", fontSize = 14.sp, color = C.muted)
+                        Text("Fahrspur ansagen", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (on) C.text else C.dim)
+                        Text("„Die linke Spur benutzen“ – die Spuren zeigt die Fahrt immer", fontSize = 14.sp, color = if (on) C.muted else C.dim)
                     }
-                    Switch(checked = lanes, onCheckedChange = onLanes, enabled = on)
+                    SideSwitch(checked = lanes, onCheckedChange = onLanes, enabled = on)
                 }
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                     Text("Stimme", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

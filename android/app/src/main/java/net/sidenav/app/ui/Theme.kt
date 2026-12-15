@@ -1,8 +1,11 @@
 package net.sidenav.app.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
 /** Colours of the design canvas. Amber means the destination side, and nothing else. */
@@ -40,3 +43,18 @@ fun SideNavTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+/** A switch whose off position stands out from the dark background (Material's default outline is near-black). */
+@Composable
+fun SideSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    Switch(
+        checked, onCheckedChange, modifier, enabled = enabled,
+        colors = SwitchDefaults.colors(
+            uncheckedThumbColor = C.muted,
+            uncheckedBorderColor = C.muted,
+            uncheckedTrackColor = C.raised,
+            disabledUncheckedThumbColor = C.dim.copy(alpha = 0.5f),
+            disabledUncheckedBorderColor = C.dim.copy(alpha = 0.5f),
+            disabledUncheckedTrackColor = C.surface,
+        ),
+    )
