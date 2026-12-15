@@ -10,7 +10,9 @@ name: Maps
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 3 2 * *" # monthly, 2nd at 03:00 UTC
+    # daily: Geofabrik publishes each extract once a day (Oberbayern 2026-12-15 at 03:12 UTC, data up to 21:21 the day
+    # before); the check job builds only regions whose extract is newer than the published catalog
+    - cron: "23 5 * * *"
 
 permissions:
   contents: write
@@ -25,14 +27,49 @@ env:
   TACHYON_REV: aa3ba1eb412c8d7c218103801b9a7579187578d4
 
 jobs:
+  # The regions to build: on schedule only those whose Geofabrik extract (Last-Modified, read with a HEAD request)
+  # has another date than the catalog; a manual run builds all of them.
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      regions: ${{ steps.check.outputs.regions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Regions with a new extract
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          REGIONS: >-
+            [{"id": "oberbayern", "name": "Oberbayern", "geofabrik": "europe/germany/bayern/oberbayern/oberbayern"}]
+        run: |
+          snr=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);/\1/p' router/src/format.rs)
+          gh release download "maps-snr$snr" -p catalog.json -O old.json 2>/dev/null || echo '{"regions":[]}' > old.json
+          build='[]'
+          while read -r row; do
+            id=$(jq -r .id <<<"$row")
+            lm=$(curl -sSfIL --retry 10 --retry-delay 60 --retry-all-errors \
+              "https://download.geofabrik.de/$(jq -r .geofabrik <<<"$row")-latest.osm.pbf" \
+              | tr -d '\r' | sed -n 's/^[Ll]ast-[Mm]odified: //p' | tail -1)
+            [ -n "$lm" ] || { echo "$id: no Last-Modified from Geofabrik"; exit 1; }
+            date=$(date -u -d "$lm" +%Y-%m-%d)
+            have=$(jq -r --arg id "$id" '.regions[] | select(.id == $id) | .date' old.json)
+            echo "$id: extract $date, published ${have:-none}"
+            if [ "$FORCE" = true ] || [ "$date" != "$have" ]; then build=$(jq -c --argjson r "$row" '. + [$r]' <<<"$build"); fi
+          done < <(jq -c '.[]' <<<"$REGIONS")
+          echo "build: $build"
+          echo "regions=$build" >> "$GITHUB_OUTPUT"
+
   region:
+    needs: check
+    if: ${{ needs.check.outputs.regions != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        region:
-          - { id: oberbayern, name: Oberbayern, geofabrik: europe/germany/bayern/oberbayern/oberbayern }
+        region: ${{ fromJSON(needs.check.outputs.regions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -136,8 +173,9 @@ jobs:
           path: out/${{ matrix.region.id }}.json
 
   catalog:
-    needs: region
-    if: ${{ !cancelled() }} # publish the regions that built, keep the others from the old catalog
+    needs: [check, region]
+    # publish the regions that built, keep the others from the old catalog
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.check.outputs.regions != '[]' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

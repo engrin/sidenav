@@ -55,7 +55,7 @@ export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-
 
 ## Getting map data
 
-**For the app:** the app downloads ready-built regions itself (Karten screen). They are built monthly by the
+**For the app:** the app downloads ready-built regions itself (Karten screen). They are rebuilt daily, when Geofabrik has a new extract, by the
 `Maps` workflow and listed on the public page, https://engrin.github.io/sidenav/, together with the latest APK.
 The page and the map list the app reads (`maps/snr<N>.json`) are published by the `Site` workflow.
 
