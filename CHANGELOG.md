@@ -13,11 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card, the lanes to take in white, and the announcement before the turn says which to use ("Die linke Spur
   benutzen", "Beide Spuren"). When the next manoeuvre follows at once, it picks the lanes that suit both. Needs maps
   in the new format 6.
+- Search by postcode: typing a postcode alone ("86929") lists its towns, from three digits on while typing. Needs
+  maps in the new format 6.
 
 ### Fixed
 
 - Routes no longer turn around through a petrol station forecourt, car park or drive-through, nor cut through one;
   a destination inside one is still reached. Needs maps in the new format 6.
+- Search with a town that is also a county ("Hauptstraße 1 Dachau", "Rathaus Landsberg") no longer lists the
+  villages of the county first: the town's own results come first, and when the town does not have the street,
+  "Wohin?" says "Straße nicht gefunden – Ort" and offers the town.
 
 ## [0.8] - 2026-12-15
 
