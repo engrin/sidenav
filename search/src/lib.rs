@@ -126,8 +126,8 @@ impl Index {
     /// not have, the town (and the street in other towns). Streets whose name is not the typed one are left out.
     pub fn search(&self, text: &str, near: Option<(f64, f64)>, limit: usize, lang: &str) -> Vec<Place> {
         let typed = Typed::of(text);
-        // a few more than asked for, so that reordering can bring one up
-        let mut places = self.tachyon(text, near, limit.max(1) + 10, lang);
+        // more than asked for, so that reordering can bring one up (the town's own results can come late)
+        let mut places = self.tachyon(text, near, limit.max(1) + 20, lang);
         let street = typed.street(&places).cloned();
         if let Some(t) = &street {
             // tachyon also answers with any "…straße" of the town (and stops named after them) when the typed name
@@ -139,6 +139,17 @@ impl Index {
         }
         if let Some(n) = &typed.number {
             self.missing_number(&mut places, n, lang);
+        }
+        // a town was typed: its results first. tachyon also takes the word as the county ("Hauptstraße 1 Dachau":
+        // Hauptstraßen of the county's villages); when the town itself has none of the typed street, say so
+        if let Some((town, _, _)) = self.town_of(&typed, near, lang).filter(|_| !places.is_empty()) {
+            let own = fold(town.city.as_deref().unwrap_or(&town.name));
+            let in_town = |p: &Place| p.city.as_deref().is_some_and(|c| fold(c) == own);
+            if places.iter().any(in_town) {
+                places.sort_by_key(|p| !in_town(p));
+            } else if street.is_some() && town.city.is_none() {
+                places.clear();
+            }
         }
         if places.is_empty() {
             places = self.missing_street(&typed, street.as_deref(), near, lang);
@@ -211,29 +222,39 @@ impl Index {
         })
     }
 
-    /// Nothing found: when the words after (or before) the street name a town, the town, and the street with its
-    /// number in other towns.
-    fn missing_street(&self, typed: &Typed, t: Option<&str>, near: Option<(f64, f64)>, lang: &str) -> Vec<Place> {
+    /// The town named by the last words typed (or the first ones): the town, its words and the other words.
+    fn town_of<'a>(
+        &self,
+        typed: &'a Typed,
+        near: Option<(f64, f64)>,
+        lang: &str,
+    ) -> Option<(Place, &'a [String], &'a [String])> {
         let w = &typed.words;
         let n = w.len();
         let splits = (1..n).map(|k| (&w[k..], &w[..k])).chain((1..n).rev().map(|k| (&w[..k], &w[k..])));
-        for (town, street) in splits {
+        for (town, rest) in splits {
             let found = self.tachyon(&town.join(" "), near, 5, lang).into_iter().find(|p| {
                 p.kind == Kind::Locality && p.osm_tag.starts_with("place=") && names_town(p, town)
             });
-            let Some(mut place) = found else { continue };
-            place.fallback = Some(Fallback::Town { street: street.join(" ") });
-            let mut out = vec![place];
-            if let Some(t) = t {
-                let q = street.iter().map(String::as_str).chain(typed.number.as_deref()).collect::<Vec<_>>().join(" ");
-                let elsewhere = self.tachyon(&q, near, 5, lang).into_iter();
-                out.extend(
-                    elsewhere.filter(|p| is_street(p) && street_matches(p.street.as_deref(), t)).take(3),
-                );
+            if let Some(place) = found {
+                return Some((place, town, rest));
             }
-            return out;
         }
-        Vec::new()
+        None
+    }
+
+    /// Nothing found: when the words after (or before) the street name a town, the town, and the street with its
+    /// number in other towns.
+    fn missing_street(&self, typed: &Typed, t: Option<&str>, near: Option<(f64, f64)>, lang: &str) -> Vec<Place> {
+        let Some((mut place, _, street)) = self.town_of(typed, near, lang) else { return Vec::new() };
+        place.fallback = Some(Fallback::Town { street: street.join(" ") });
+        let mut out = vec![place];
+        if let Some(t) = t {
+            let q = street.iter().map(String::as_str).chain(typed.number.as_deref()).collect::<Vec<_>>().join(" ");
+            let elsewhere = self.tachyon(&q, near, 5, lang).into_iter();
+            out.extend(elsewhere.filter(|p| is_street(p) && street_matches(p.street.as_deref(), t)).take(3));
+        }
+        out
     }
 
     /// What is at a point (for "drive to where I tapped on the map"), nearest first.
