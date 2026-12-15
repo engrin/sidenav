@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search with a town that is also a county ("Hauptstraße 1 Dachau", "Rathaus Landsberg") no longer lists the
   villages of the county first: the town's own results come first, and when the town does not have the street,
   "Wohin?" says "Straße nicht gefunden – Ort" and offers the town.
+- After an app update that needs maps in a new format, SideNav says "Neue Karte nötig" and offers the download
+  instead of a dead end ("Kartendaten defekt"), and "Karten" offers "Aktualisieren" even when the new maps carry
+  the same date as the installed ones.
 - Spoken fork onto another road: "links halten und auf die Brudermühlstraße fahren" instead of "links halten auf
   die Brudermühlstraße".
 
