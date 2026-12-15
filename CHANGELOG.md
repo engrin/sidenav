@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The downloadable maps are rebuilt daily (when Geofabrik has a newer extract) instead of monthly.
+
 ### Fixed
 
 - Switches that are off are now clearly visible on the dark background; "Fahrspur ansagen" greys out as a whole
