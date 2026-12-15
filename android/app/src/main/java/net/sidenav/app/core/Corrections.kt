@@ -29,6 +29,11 @@ class Corrections(context: Context, val file: File) {
         get() = prefs.getLong("loaded_at", 0)
         set(v) = prefs.edit().putLong("loaded_at", v).apply()
 
+    /** Whether routes use the file; switched off, the file is kept but ignored. */
+    var enabled: Boolean
+        get() = prefs.getBoolean("enabled", true)
+        set(v) = prefs.edit().putBoolean("enabled", v).apply()
+
     fun read(): String = if (file.exists()) file.readText() else ""
 
     /** Replaces the file; blank text removes it. */

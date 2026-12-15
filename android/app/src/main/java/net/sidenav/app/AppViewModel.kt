@@ -87,6 +87,8 @@ data class CorrectionsUi(
     val saved: String = "",
     val url: String = "",
     val loadedAt: Long = 0,
+    /** Whether routes use the saved file. */
+    val enabled: Boolean = true,
     val check: CorrectionsCheck? = null,
     val busy: Boolean = false,
     /** Result of the last load or save, for the user. */
@@ -171,7 +173,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val region = Region.find(dir) ?: return@withContext Data.Missing(dir)
                 try {
                     engine?.close()
-                    engine = Engine.open(region)
+                    engine = Engine.open(region, store.enabled)
                     Data.Ready(region)
                 } catch (e: Exception) {
                     Data.Failed(e.message ?: e.toString())
@@ -469,7 +471,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openCorrections() {
         viewModelScope.launch {
             val text = withContext(Dispatchers.IO) { store.read() }
-            _corrections.value = CorrectionsUi(text = text, saved = text, url = store.url, loadedAt = store.loadedAt)
+            _corrections.value = CorrectionsUi(
+                text = text, saved = text, url = store.url, loadedAt = store.loadedAt, enabled = store.enabled,
+            )
             checkCorrections(text)
         }
     }
@@ -513,6 +517,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun discardCorrections() = editCorrections(_corrections.value.saved)
+
+    /** Switches the use of the saved file on or off and reopens the region; the file is kept. */
+    fun enableCorrections(on: Boolean) {
+        store.enabled = on
+        _corrections.update {
+            it.copy(enabled = on, message = if (on) "Eingeschaltet, gilt ab der nächsten Route" else "Ausgeschaltet, gilt ab der nächsten Route", failed = false)
+        }
+        loadRegion()
+    }
+
+    /** Deletes the saved file (the web address is kept) and reopens the region. */
+    fun deleteCorrections() {
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) { runCatching { store.write("") }.exceptionOrNull() }
+            if (err != null) {
+                _corrections.update { it.copy(message = err.message ?: err.toString(), failed = true) }
+                return@launch
+            }
+            store.loadedAt = 0
+            checkJob?.cancel()
+            _corrections.update {
+                it.copy(text = "", saved = "", loadedAt = 0, check = null, message = "Alle Korrekturen gelöscht", failed = false)
+            }
+            loadRegion()
+        }
+    }
 
     /** Downloads the file from the web address, checks it and replaces the one on the phone. */
     fun loadCorrections() {
