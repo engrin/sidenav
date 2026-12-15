@@ -100,6 +100,8 @@ pub struct BuildStats {
     /// directed edges with lane arrows, and distinct lane patterns
     pub lane_dedges: usize,
     pub lane_patterns: usize,
+    /// (postcode, town) pairs from the address nodes
+    pub postcodes: usize,
 }
 
 fn parse_maxspeed(v: &str) -> Option<f64> {
@@ -475,6 +477,22 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     // ---- pass 2: coordinates
     let mut coord: Vec<(i32, i32)> = vec![(i32::MIN, i32::MIN); ids.len()];
     let mut node_ctrl: HashMap<usize, (Control, CtrlDir)> = HashMap::new();
+    // address nodes by (postcode, town): count and sum of coordinates, for the postcode search
+    let mut post: HashMap<(String, String), (i64, i64, i64)> = HashMap::new();
+    let mut add_post = |tags: &mut dyn Iterator<Item = (&str, &str)>, lat: i32, lon: i32| {
+        let (mut code, mut town) = (None, None);
+        for (k, v) in tags {
+            match k {
+                "addr:postcode" => code = Some(v),
+                "addr:city" => town = Some(v),
+                _ => {}
+            }
+        }
+        if let (Some(c), Some(t)) = (code, town) {
+            let e = post.entry((c.to_string(), t.to_string())).or_default();
+            *e = (e.0 + 1, e.1 + lat as i64, e.2 + lon as i64);
+        }
+    };
     ElementReader::from_path(pbf)?.for_each(|el| match el {
         Element::Node(n) => {
             if let Ok(i) = ids.binary_search(&n.id()) {
@@ -483,6 +501,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                     node_ctrl.insert(i, c);
                 }
             }
+            add_post(&mut n.tags(), n.decimicro_lat(), n.decimicro_lon());
         }
         Element::DenseNode(n) => {
             if let Ok(i) = ids.binary_search(&n.id()) {
@@ -491,6 +510,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                     node_ctrl.insert(i, c);
                 }
             }
+            add_post(&mut n.tags(), n.decimicro_lat(), n.decimicro_lon());
         }
         _ => {}
     })?;
@@ -810,6 +830,18 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     }
     let grid_edge: Vec<u32> = cell_edge.iter().map(|&(_, e)| e).collect();
 
+    // ---- postcodes: sorted by postcode, the town with the most addresses first
+    let mut post: Vec<((String, String), (i64, i64, i64))> = post.into_iter().collect();
+    post.sort_by(|a, b| a.0 .0.cmp(&b.0 .0).then(b.1 .0.cmp(&a.1 .0)).then(a.0 .1.cmp(&b.0 .1)));
+    // a town with one or two addresses beside a bigger one is mostly a slip ("Pollnstr." as `addr:city`)
+    let firsts: Vec<bool> = (0..post.len()).map(|i| i == 0 || post[i - 1].0 .0 != post[i].0 .0).collect();
+    let mut keep = firsts.iter();
+    post.retain(|p| *keep.next().unwrap() || p.1 .0 >= 3);
+    let post_code: Vec<u32> = post.iter().map(|((c, _), _)| names.get(c)).collect();
+    let post_town: Vec<u32> = post.iter().map(|((_, t), _)| names.get(t)).collect();
+    let post_lat: Vec<i32> = post.iter().map(|(_, (n, la, _))| (la / n) as i32).collect();
+    let post_lon: Vec<i32> = post.iter().map(|(_, (n, _, lo))| (lo / n) as i32).collect();
+
     // ---- names
     let mut name_off = vec![0u32];
     let mut name_bytes = Vec::new();
@@ -845,6 +877,10 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     s.set_u32(S_LANE_PAT, &e_lanes.iter().map(|c| c.1).collect::<Vec<_>>());
     s.set_u32(S_LANE_FIRST, &pats.first);
     s.set_u32(S_LANE_MASK, &pats.masks);
+    s.set_u32(S_POST_CODE, &post_code);
+    s.set_u32(S_POST_TOWN, &post_town);
+    s.set_i32(S_POST_LAT, &post_lat);
+    s.set_i32(S_POST_LON, &post_lon);
     s.write(out, grid)?;
     log(&format!("wrote {} ({:.1?})", out.display(), t0.elapsed()));
 
@@ -858,6 +894,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
         controls: ctrl.len(),
         lane_dedges: e_lanes.iter().filter(|l| l.1 & NO_ARROWS == 0).count(),
         lane_patterns: pats.first.len() - 1,
+        postcodes: post.len(),
     })
 }
 

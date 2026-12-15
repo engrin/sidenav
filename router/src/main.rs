@@ -75,8 +75,8 @@ fn main() {
             let out = PathBuf::from(need(&args, "--out"));
             match build::build(&pbf, &out, &mut |s| eprintln!("{s}")) {
                 Ok(st) => eprintln!(
-                    "done: {} ways, {} nodes, {} edges ({} on islands), {} of {} turn restrictions mapped, {} signs and lights, lane arrows on {} directed edges ({} lane patterns)",
-                    st.ways, st.nodes, st.edges, st.island_edges, st.restrictions_used, st.restrictions, st.controls, st.lane_dedges, st.lane_patterns
+                    "done: {} ways, {} nodes, {} edges ({} on islands), {} of {} turn restrictions mapped, {} signs and lights, lane arrows on {} directed edges ({} lane patterns), {} postcode towns",
+                    st.ways, st.nodes, st.edges, st.island_edges, st.restrictions_used, st.restrictions, st.controls, st.lane_dedges, st.lane_patterns, st.postcodes
                 ),
                 Err(e) => {
                     eprintln!("build failed: {e}");

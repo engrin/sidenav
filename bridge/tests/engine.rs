@@ -102,3 +102,27 @@ fn route_carries_the_posted_limits() {
     assert!(l.iter().all(|x| x.as_array().unwrap().len() == 2));
     assert!(l.iter().any(|x| x[1] == 255) && l.iter().any(|x| x[1] == 30), "{l:?}");
 }
+
+#[test]
+fn a_postcode_alone_gives_its_towns() {
+    let Some(e) = engine() else { return };
+    let places: Value = serde_json::from_str(&e.search("86929", None, 5)).unwrap();
+    eprintln!("{places:#}");
+    assert_eq!(places[0]["kind"], "locality", "{places}");
+    assert_eq!(places[0]["name"], "Penzing");
+    assert_eq!(places[0]["postcode"], "86929");
+    assert_eq!(places[0]["label"], "Penzing, 86929");
+    assert_eq!(places[0]["side_matters"], false);
+    assert!(places[0]["target_street"].is_null());
+    // the middle of Penzing's addresses, within the parish
+    let (lat, lon) = (places[0]["lat"].as_f64().unwrap(), places[0]["lon"].as_f64().unwrap());
+    assert!((48.0..48.12).contains(&lat) && (10.88..10.98).contains(&lon), "{lat},{lon}");
+
+    // while typing: every postcode beginning so
+    let typing: Value = serde_json::from_str(&e.search("869", None, 10)).unwrap();
+    assert!(typing.as_array().unwrap().len() > 1, "{typing}");
+    assert!(typing.as_array().unwrap().iter().all(|p| p["postcode"].as_str().unwrap().starts_with("869")), "{typing}");
+    // a house number or a street with a number is no postcode search
+    let street: Value = serde_json::from_str(&e.search("Hauptstraße 86929", None, 5)).unwrap();
+    assert_eq!(street[0]["kind"], "street", "{street}");
+}

@@ -12,8 +12,8 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
-/// 6: `EdgeInfo::destination` (bit 26 of the edge info) and the lane sections (`S_LANE_*`); a format-5 file lacks
-/// them and is refused, not misread.
+/// 6: `EdgeInfo::destination` (bit 26 of the edge info), the lane sections (`S_LANE_*`) and the postcode sections
+/// (`S_POST_*`); a format-5 file lacks them and is refused, not misread.
 pub const VERSION: u32 = 6;
 const HEADER: usize = 64;
 
@@ -43,7 +43,11 @@ pub const S_LANE_DEDGE: usize = 22; // u32[l] directed edges with lane data, sor
 pub const S_LANE_PAT: usize = 23; // u32[l] index into the lane patterns | NO_ARROWS
 pub const S_LANE_FIRST: usize = 24; // u32[p+1] index into S_LANE_MASK: the lanes of each pattern, left to right
 pub const S_LANE_MASK: usize = 25; // u32[] one per lane: `lane` bits
-pub const NSEC: usize = 26;
+pub const S_POST_CODE: usize = 26; // u32[k] index into names: the postcode, sorted; the towns of one by addresses, most first
+pub const S_POST_TOWN: usize = 27; // u32[k] index into names: the town (`addr:city`)
+pub const S_POST_LAT: usize = 28; // i32[k] the mean of the town's address nodes with that postcode
+pub const S_POST_LON: usize = 29; // i32[k]
+pub const NSEC: usize = 30;
 
 /// `S_LANE_PAT` bit: only the number of lanes is known (`lanes`), no `turn:lanes` arrows.
 pub const NO_ARROWS: u32 = 1 << 31;
@@ -378,6 +382,18 @@ impl Graph {
         let (o, l) = self.sec[S_NAME_BYTES];
         let bytes = &self.map[o..o + l];
         std::str::from_utf8(&bytes[off[i as usize] as usize..off[i as usize + 1] as usize]).unwrap_or("")
+    }
+
+    /// The towns whose postcode begins with `prefix` (the addresses' `addr:postcode` and `addr:city`): postcode,
+    /// town and the middle of its addresses, by postcode, the town with the most addresses first.
+    pub fn postcodes(&self, prefix: &str) -> Vec<(&str, &str, P)> {
+        let (code, town) = (self.u32s(S_POST_CODE), self.u32s(S_POST_TOWN));
+        let (lat, lon) = (self.i32s(S_POST_LAT), self.i32s(S_POST_LON));
+        let first = code.partition_point(|&c| self.name(c) < prefix);
+        (first..code.len())
+            .take_while(|&i| self.name(code[i]).starts_with(prefix))
+            .map(|i| (self.name(code[i]), self.name(town[i]), P::from_e7(lat[i], lon[i])))
+            .collect()
     }
 
     /// Full polyline of edge `e` from its `from` node to its `to` node.
