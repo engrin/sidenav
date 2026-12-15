@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
                             CorrectionsScreen(
                                 c, vm::openCorrections, vm::correctionsUrl, vm::loadCorrections, vm::editCorrections,
                                 { vm.addCorrection(s.start?.point ?: s.position) }, vm::saveCorrections,
-                                vm::discardCorrections,
+                                vm::discardCorrections, vm::enableCorrections, vm::deleteCorrections,
                             ) { overlay = null }
                             return@Surface
                         }

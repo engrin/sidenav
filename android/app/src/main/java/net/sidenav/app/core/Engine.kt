@@ -22,8 +22,10 @@ data class Region(val name: String, val snr: File, val idx: File, val pmtiles: F
 /** Router and search for one region. Thread-safe: search and route may run at the same time. */
 class Engine private constructor(private var handle: Long) : Closeable {
     companion object {
-        /** Opens the region; slow only the first time the files are read (mmap). Throws IOException. */
-        fun open(r: Region) = Engine(Native.open(r.snr.path, r.idx.path, r.corrections.path))
+        /** Opens the region, with its corrections file unless [corrections] is false; slow only the first time the
+         *  files are read (mmap). Throws IOException. */
+        fun open(r: Region, corrections: Boolean = true) =
+            Engine(Native.open(r.snr.path, r.idx.path, r.corrections.path.takeIf { corrections }))
     }
 
     fun search(text: String, near: LatLon?, limit: Int = 10): List<Place> =

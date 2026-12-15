@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -64,11 +67,23 @@ fun CorrectionsScreen(
     onAdd: () -> Unit,
     onSave: () -> Unit,
     onDiscard: () -> Unit,
+    onEnable: (Boolean) -> Unit,
+    onDelete: () -> Unit,
     onBack: () -> Unit,
 ) {
     LaunchedEffect(Unit) { onOpen() }
     val dirty = c.text != c.saved
     var confirmLeave by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Alle Korrekturen löschen?") },
+            text = { Text("Die Datei auf dem Telefon wird gelöscht. Sie lässt sich aus dem Internet neu laden.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Löschen") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") } },
+        )
+    }
     BackHandler { if (dirty) confirmLeave = true else onBack() }
     if (confirmLeave) {
         AlertDialog(
@@ -94,6 +109,19 @@ fun CorrectionsScreen(
                 fontSize = 15.sp, color = C.muted,
             )
             c.message?.let { Text(it, fontSize = 15.sp, color = if (c.failed) C.error else C.route) }
+
+            Column(Modifier.fillMaxWidth().background(C.surface, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Korrekturen verwenden", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Switch(checked = c.enabled, onCheckedChange = onEnable, enabled = !c.busy)
+                }
+                if (!c.enabled) {
+                    Text(
+                        "Ausgeschaltet: Routen nutzen nur die Karte. Die Datei bleibt erhalten.",
+                        Modifier.padding(bottom = 12.dp), fontSize = 14.sp, color = C.muted,
+                    )
+                }
+            }
 
             Section("Aus dem Internet laden") {
                 OutlinedTextField(
@@ -133,6 +161,11 @@ fun CorrectionsScreen(
                     }
                     OutlinedButton(onClick = onAdd, enabled = !c.busy) { Text("+ Eintrag", fontSize = 16.sp) }
                     if (dirty) TextButton(onClick = onDiscard) { Text("Verwerfen", fontSize = 16.sp) }
+                }
+                if (c.saved.isNotBlank()) {
+                    TextButton(onClick = { confirmDelete = true }, enabled = !c.busy) {
+                        Text("Alle löschen", fontSize = 16.sp, color = C.error)
+                    }
                 }
                 Text(
                     "„+ Eintrag“ fügt ein Stoppschild am Start bzw. an Ihrer Position ein.\n" +
