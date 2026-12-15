@@ -108,3 +108,21 @@ fn the_place_comes_before_stops_named_after_it() {
     let p = find(&i, "Landsberg Bahnhof", MUNICH);
     assert_eq!((p[0].name.as_str(), p[0].osm_tag.as_str()), ("Landsberg (Lech)", "railway=station"), "{p:?}");
 }
+
+#[test]
+fn a_town_that_is_also_a_county_means_the_town() {
+    let Some(i) = index() else { return };
+    // tachyon takes "Dachau" as the county too and answers with the Hauptstraßen of its villages; the town has none
+    let p = find(&i, "Hauptstraße 1 Dachau", LANDSBERG);
+    assert_eq!((p[0].kind, p[0].name.as_str()), (Kind::Locality, "Dachau"), "{p:?}");
+    assert_eq!(p[0].fallback, Some(Fallback::Town { street: "Hauptstraße".into() }));
+    // the town's own results come first: its town halls before those of the county's villages
+    let p = find(&i, "Rathaus Landsberg", LANDSBERG);
+    assert!(p[..3].iter().all(|p| p.city.as_deref() == Some("Landsberg am Lech")), "{p:?}");
+    // a district belongs to its town: Pasing's streets are in München
+    let p = find(&i, "Landsberger Straße Pasing", MUNICH);
+    assert_eq!((p[0].kind, p[0].label().as_str()), (Kind::Street, "Landsberger Straße, 81241 München"), "{p:?}");
+    // an address the town has stays first
+    let p = find(&i, "Konrad-Adenauer-Straße 1 Dachau", LANDSBERG);
+    assert_eq!(p[0].label(), "Konrad-Adenauer-Straße 1, 85221 Dachau", "{p:?}");
+}
