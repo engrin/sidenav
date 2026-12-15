@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Switches that are off are now clearly visible on the dark background; "Fahrspur ansagen" greys out as a whole
+  while voice output is off.
+- The example in "Korrekturen" no longer ends with a stray `\"`.
+
 ## [0.9] - 2026-12-15
 
 ### Added

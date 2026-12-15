@@ -18,7 +18,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +53,7 @@ private const val EXAMPLE = """[[correction]]
 kind    = "stop"
 at      = [48.07578, 10.92752]
 heading = 180
-note    = "Stoppschild, fehlt in OSM\""""
+note    = "Stoppschild, fehlt in OSM""""
 
 /** Korrekturen: the user's fixes to the map data, loaded from a web address or edited on the phone. */
 @Composable
@@ -113,7 +112,7 @@ fun CorrectionsScreen(
             Column(Modifier.fillMaxWidth().background(C.surface, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Korrekturen verwenden", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Switch(checked = c.enabled, onCheckedChange = onEnable, enabled = !c.busy)
+                    SideSwitch(checked = c.enabled, onCheckedChange = onEnable, enabled = !c.busy)
                 }
                 if (!c.enabled) {
                     Text(
