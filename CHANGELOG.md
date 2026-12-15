@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search with a town that is also a county ("Hauptstraße 1 Dachau", "Rathaus Landsberg") no longer lists the
   villages of the county first: the town's own results come first, and when the town does not have the street,
   "Wohin?" says "Straße nicht gefunden – Ort" and offers the town.
+- Spoken fork onto another road: "links halten und auf die Brudermühlstraße fahren" instead of "links halten auf
+  die Brudermühlstraße".
 
 ## [0.8] - 2026-12-15
 
