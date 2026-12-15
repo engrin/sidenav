@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.sidenav.app.ui.ArrivalScreen
 import net.sidenav.app.ui.CorrectionsScreen
+import net.sidenav.app.ui.FailedDataScreen
 import net.sidenav.app.ui.LicencesScreen
 import net.sidenav.app.ui.MapsScreen
 import net.sidenav.app.ui.MessageScreen
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
                     when (val d = s.data) {
                         Data.Loading -> MessageScreen("SideNav", "Kartendaten werden geöffnet …")
                         is Data.Missing -> MissingDataScreen(d.dir.path, { overlay = "maps" }, vm::loadRegion)
-                        is Data.Failed -> MessageScreen("Kartendaten defekt", d.message)
+                        is Data.Failed -> FailedDataScreen(d.message, { overlay = "maps" }, vm::loadRegion)
                         is Data.Ready ->
                             if (s.routes.isEmpty()) {
                                 SearchScreen(

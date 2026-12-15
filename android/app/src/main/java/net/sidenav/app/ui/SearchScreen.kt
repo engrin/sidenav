@@ -411,6 +411,25 @@ fun MissingDataScreen(dir: String, onMaps: () -> Unit, onRetry: () -> Unit) {
     }
 }
 
+/** The region's files cannot be opened: maps of an older format after an app update, or a damaged file. */
+@Composable
+fun FailedDataScreen(message: String, onMaps: () -> Unit, onRetry: () -> Unit) {
+    val oldFormat = "format version" in message
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if (oldFormat) "Neue Karte nötig" else "Kartendaten defekt", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (oldFormat) "Diese Version von SideNav liest Karten in einem neuen Format. Laden Sie die Region neu herunter."
+            else "Laden Sie die Region neu herunter.",
+            fontSize = 16.sp,
+        )
+        Button(onClick = onMaps, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp)) {
+            Text("Karte herunterladen", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(message, fontSize = 14.sp, color = C.muted)
+        TextButton(onClick = onRetry) { Text("Erneut versuchen", fontSize = 16.sp) }
+    }
+}
+
 @Composable
 fun MessageScreen(title: String, text: String) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
