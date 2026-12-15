@@ -74,7 +74,9 @@ jobs:
         run: |
           mkdir -p work out
           # -R: the file gets the server's Last-Modified time, the extract's date shown in the app
-          curl -sSfLR -o work/region.osm.pbf "https://download.geofabrik.de/${{ matrix.region.geofabrik }}-latest.osm.pbf"
+          # Geofabrik sometimes refuses GitHub's runners for a while (connection refused, 502): retry for up to 10 min
+          curl -sSfLR --retry 10 --retry-delay 60 --retry-all-errors \
+            -o work/region.osm.pbf "https://download.geofabrik.de/${{ matrix.region.geofabrik }}-latest.osm.pbf"
           echo "date=$(date -u -r work/region.osm.pbf +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
           ls -la work
 
