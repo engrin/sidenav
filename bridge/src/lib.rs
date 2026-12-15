@@ -72,10 +72,37 @@ impl Engine {
         json!({"ok": true, "count": list.len(), "unmatched": unmatched}).to_string()
     }
 
-    /// Search as the user types: a JSON array of places, nearest to `near` first when given.
+    /// Search as the user types: a JSON array of places, nearest to `near` first when given. A postcode alone
+    /// ("86929", from three digits on as typed) gives its towns, which the search index cannot find.
     pub fn search(&self, text: &str, near: Option<(f64, f64)>, limit: usize) -> String {
-        let places: Vec<Value> = self.index.search(text, near, limit, "de").iter().map(place_json).collect();
-        Value::Array(places).to_string()
+        let mut places = self.postcode_towns(text.trim(), limit);
+        places.extend(self.index.search(text, near, limit, "de"));
+        places.truncate(limit.max(1));
+        Value::Array(places.iter().map(place_json).collect()).to_string()
+    }
+
+    /// The towns of the postcodes that begin with `digits` (3 to 5 of them), as localities.
+    fn postcode_towns(&self, digits: &str, limit: usize) -> Vec<Place> {
+        if !(3..=5).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Vec::new();
+        }
+        let towns = self.graph.postcodes(digits);
+        towns
+            .into_iter()
+            .take(limit.max(1))
+            .map(|(code, town, at)| Place {
+                kind: Kind::Locality,
+                lat: at.lat,
+                lon: at.lon,
+                name: town.to_string(),
+                street: None,
+                housenumber: None,
+                postcode: Some(code.to_string()),
+                city: None,
+                osm_tag: "boundary=postal_code".to_string(),
+                fallback: None,
+            })
+            .collect()
     }
 
     /// What lies at a point (a tap on the map): a JSON array of places, nearest first.
