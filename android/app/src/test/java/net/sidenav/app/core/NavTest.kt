@@ -37,8 +37,8 @@ class NavTest {
     }
 
     /** Drives the route's geometry at [v] m/s, one fix a second; returns (metres along, text) for each announcement. */
-    private fun drive(r: Route, v: Double = 13.9): List<Pair<Double, String>> {
-        val nav = Navigator(r)
+    private fun drive(r: Route, v: Double = 13.9, lanes: Boolean = true): List<Pair<Double, String>> {
+        val nav = Navigator(r).also { it.sayLanes = lanes }
         val out = mutableListOf<Pair<Double, String>>()
         val g = r.geometry
         var d = 0.0
@@ -112,6 +112,10 @@ class NavTest {
         // near (≈20 s before): "In 250 Metern rechts abbiegen auf die Teststraße. Die rechte Spur benutzen."
         assertTrue(texts.toString(), texts.any { it.matches(Regex("In \\d+ Metern rechts abbiegen auf die Teststraße\\. Die rechte Spur benutzen\\.")) })
         assertEquals(texts.toString(), 1, texts.count { it.contains("Spur") })
+        // "Fahrspur ansagen" off: the same announcement without the lanes
+        val quiet = drive(r, lanes = false).map { it.second }
+        assertEquals(quiet.toString(), 0, quiet.count { it.contains("Spur") })
+        assertTrue(quiet.toString(), quiet.any { it.matches(Regex("In \\d+ Metern rechts abbiegen auf die Teststraße\\.")) })
         // the design's example: "… B elf. Beide Spuren."
         assertEquals("Beide Spuren.", Navigator.sentence("beide Spuren"))
     }

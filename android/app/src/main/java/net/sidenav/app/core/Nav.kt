@@ -54,6 +54,8 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
     private var away = 0 // fixes in a row off the route
     private var arrived = false
     private var startSaid = !announceStart
+    /** Speak the lane advice ("Fahrspur ansagen" in "Sprachausgabe"); the lane strip shows either way. */
+    var sayLanes = true
     /** Per step, the last announcement stage spoken: 1 early, 2 near, 3 now. */
     private val said = IntArray(route.steps.size)
 
@@ -172,7 +174,7 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
         } else ""
         if (st.say.isEmpty() && !arrive) return null
         // lane advice belongs to the announcement before the manoeuvre (the design's "Ansage mit Spur")
-        val lanes = if (stage == 2 && !arrive && st.sayLanes.isNotEmpty()) " " + sentence(st.sayLanes) else ""
+        val lanes = if (sayLanes && stage == 2 && !arrive && st.sayLanes.isNotEmpty()) " " + sentence(st.sayLanes) else ""
         return sentence(text) + lanes + danach
     }
 

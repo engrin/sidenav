@@ -22,12 +22,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sidenav.app.core.VoiceStatus
 
-/** Sprachausgabe: announcements on or off, the offline German voice, a test. */
+/** Sprachausgabe: announcements on or off, the lane advice in them, the offline German voice, a test. */
 @Composable
 fun VoiceScreen(
     status: VoiceStatus,
     on: Boolean,
     onToggle: (Boolean) -> Unit,
+    lanes: Boolean,
+    onLanes: (Boolean) -> Unit,
     onTest: () -> Unit,
     onInstall: () -> Unit,
     onBack: () -> Unit,
@@ -41,6 +43,13 @@ fun VoiceScreen(
                 Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Sprachansagen", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     Switch(checked = on, onCheckedChange = onToggle)
+                }
+                Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Fahrspur ansagen", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("„Die linke Spur benutzen“ – die Spuren zeigt die Fahrt immer", fontSize = 14.sp, color = C.muted)
+                    }
+                    Switch(checked = lanes, onCheckedChange = onLanes, enabled = on)
                 }
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                     Text("Stimme", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

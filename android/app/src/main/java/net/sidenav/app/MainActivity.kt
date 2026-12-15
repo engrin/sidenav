@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
                     val c by vm.corrections.collectAsStateWithLifecycle()
                     val nav by vm.nav.collectAsStateWithLifecycle()
                     val voiceOn by vm.voiceOn.collectAsStateWithLifecycle()
+                    val lanesOn by vm.lanesOn.collectAsStateWithLifecycle()
                     val voice by vm.voice.status.collectAsStateWithLifecycle()
                     val mapDark by vm.mapDark.collectAsStateWithLifecycle()
                     val mapMode by vm.mapMode.collectAsStateWithLifecycle()
@@ -107,7 +108,7 @@ class MainActivity : ComponentActivity() {
                                 vm.voice.refresh() // back from installing a voice
                                 onPauseOrDispose {}
                             }
-                            VoiceScreen(voice, voiceOn, vm::voiceOn, vm::testVoice, ::installVoice) { overlay = null }
+                            VoiceScreen(voice, voiceOn, vm::voiceOn, lanesOn, vm::lanesOn, vm::testVoice, ::installVoice) { overlay = null }
                             return@Surface
                         }
                         "licences" -> {
