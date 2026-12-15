@@ -5,7 +5,7 @@
 //! directed edge(s) that have it on the requested side are accepted as final states.
 
 use crate::corrections::{self, Correction, Resolved};
-use crate::format::{class, Control, Graph};
+use crate::format::{class, lane, Control, Graph};
 use crate::geo::{bearing, dist, polyline_len, project, turn_angle, P};
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -337,6 +337,47 @@ fn gap_uturn_cost(g: &Graph, a: u32, b: u32, opts: &Options) -> Option<f64> {
 /// opposite. Directed edge ids stay below this bit.
 const IN_GAP: u32 = 1 << 31;
 
+/// Search cost of a turn against the lane arrows (see [`against_arrows`]): a penalty rather than a ban, so a wrongly
+/// tagged lane makes a route longer, never impossible.
+const AGAINST_ARROWS_S: f64 = 60.0;
+
+/// Whether turning from `a` into `b` (by `ang` degrees, positive = right) goes against the lane arrows at the end
+/// of `a`: every car lane there carries arrows (`turn:lanes`) and none fits the turn. Only at a junction (another
+/// way to take), not into a driveway, car park or forecourt, which the arrows do not cover, and not where the
+/// arrows are for a junction further on. Lenient, so only a clear contradiction counts: a left arrow fits any turn
+/// less than 10° to the right, a through arrow up to 60° either way, a lane merging into another fits everything.
+fn against_arrows(g: &Graph, a: u32, b: u32, ang: f64) -> bool {
+    use lane::*;
+    let Some((masks, true)) = g.lanes(a) else { return false };
+    let cars: Vec<u32> = masks.iter().copied().filter(|m| m & NO_CAR == 0).collect();
+    if cars.is_empty() || cars.contains(&0) {
+        return false; // a lane without arrows may go anywhere
+    }
+    let free = |x: u32| {
+        let i = g.info(x >> 1);
+        !i.driveway && !i.destination
+    };
+    if !free(b) || !g.out(g.d_head(a)).iter().any(|&o| o != b && o != a ^ 1 && free(o)) {
+        return false;
+    }
+    let all = cars.iter().fold(0, |x, m| x | m);
+    // The `.snr` does not know where a way ends. When the same lanes go on along the same street, the arrows are
+    // for a junction further on, unless none of them goes straight on (Oberbayern: 87 of the 88 junctions in the
+    // middle of a way with arrows are told by this; the outer branch at Gabelsbergerstraße, right|right, is kept).
+    let goes_on = g.out(g.d_head(a)).iter().any(|&o| {
+        o != b && o != a ^ 1 && g.edge_name(o >> 1) == g.edge_name(a >> 1) && g.lanes(o).map(|l| l.0) == Some(masks)
+    });
+    if goes_on && all & THROUGH != 0 {
+        return false;
+    }
+    let fits = |bits: u32, ok: bool| all & bits != 0 && ok;
+    !(fits(THROUGH, ang.abs() < 60.0)
+        || fits(LEFT | SLIGHT_LEFT | SHARP_LEFT, ang < 10.0)
+        || fits(RIGHT | SLIGHT_RIGHT | SHARP_RIGHT, ang > -10.0)
+        || fits(REVERSE, ang.abs() > 120.0)
+        || fits(MERGE_TO_LEFT | MERGE_TO_RIGHT, true))
+}
+
 /// The turn from `a` into `b` at their shared node: (search cost, real seconds), or `None` if not allowed.
 fn turn_cost(g: &Graph, a: u32, b: u32, opts: &Options, fix: &Resolved) -> Option<(f64, f64)> {
     if !g.turn_allowed(a, b) || fix.avoid.contains(&b) {
@@ -377,7 +418,8 @@ fn turn_cost(g: &Graph, a: u32, b: u32, opts: &Options, fix: &Resolved) -> Optio
         None => 0.0,
     };
     let t = turn + wait + extra;
-    Some((t, t))
+    let arrows = if against_arrows(g, a, b, ang) { AGAINST_ARROWS_S } else { 0.0 };
+    Some((t + arrows, t))
 }
 
 /// Search cost of driving on a track, relative to its travel time.
@@ -459,7 +501,8 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
             Optimize::Distance => g.edge_len_m(d >> 1) / DIST_SPEED,
         }
     };
-    let turn_w = |tc: f64, a: u32, b: u32| if opts.optimize == Optimize::Distance && b != a ^ 1 { 0.0 } else { tc };
+    // (in distance mode a turn against the lane arrows keeps its penalty too: the search cost beyond the real time)
+    let turn_w = |(tc, real): (f64, f64), a: u32, b: u32| if opts.optimize == Optimize::Distance && b != a ^ 1 { tc - real } else { tc };
     let start = snap(g, from, 250.0).into_iter().next().ok_or(RouteError::NoRoadNearStart)?;
     let tsnaps = snap(g, to, TARGET_RADIUS_M);
     if tsnaps.is_empty() {
@@ -598,7 +641,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 if b == d ^ 1 && g.info(d >> 1).driveway {
                     continue; // never turn around inside a driveway
                 }
-                if let Some((tc, _)) = turn_cost(g, d, b, opts, &fix) {
+                if let Some(tc) = turn_cost(g, d, b, opts, &fix) {
                     let gb = ms(heading_pen + along_left * time + turn_w(tc, d, b));
                     let (_, in_gap) = gap_step(g, None, d, b);
                     let sb = if in_gap.is_some() { b | IN_GAP } else { b };
@@ -653,7 +696,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                     },
                     _ => 0.0,
                 };
-                if let Some((tc, _)) = turn_cost(g, d, b, opts, &fix) {
+                if let Some(tc) = turn_cost(g, d, b, opts, &fix) {
                     let gb = base + ms(turn_w(tc, d, b) + gap);
                     let sb = if in_gap.is_some() { b | IN_GAP } else { b };
                     if gb < *gbest.get(&sb).unwrap_or(&i64::MAX) {

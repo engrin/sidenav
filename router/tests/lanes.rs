@@ -122,3 +122,16 @@ fn json_has_lanes_only_where_mapped() {
         }
     }
 }
+
+#[test]
+fn route_follows_the_lane_arrows_through_a_junction_box() {
+    let Some(g) = graph() else { return };
+    // Oskar-von-Miller-Ring westbound at Gabelsbergerstraße, München: the outer branch (way 878572896,
+    // right|right) does not turn left onto the Ring (way 1525507625); the route keeps left onto the inner branch
+    // (way 310971850, left|left|left). On the approach (way 4000480, left|left|through|through): the two left lanes.
+    let opts = Options { start_heading: Some(267.0), ..Options::default() };
+    let r = plan(&g, P::new(48.14563, 11.57575), P::new(48.1442, 11.57425), &opts, Lang::De).unwrap();
+    let s = near(&r, 48.1456147, 11.5753508);
+    assert_eq!(strip(s), lanes(&[("left", true), ("left", true), ("through", false), ("through", false)]));
+    assert_eq!(s.say_lanes, "die zwei linken Spuren benutzen");
+}
