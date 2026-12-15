@@ -21,7 +21,7 @@ android {
             .find(rootDir.parentFile.resolve("router/src/format.rs").readText())!!.groupValues[1]
         buildConfigField("String", "CORRECTIONS_URL", "\"https://engrin.github.io/sidenav/corrections.toml\"")
         buildConfigField("String", "MAPS_CATALOG", "\"https://engrin.github.io/sidenav/maps/snr$snr.json\"")
-        // phones only; add x86_64 here (and in cargoBuild) for an emulator
+        // phones; debug builds add x86_64 for the emulator (see buildTypes and cargoBuild)
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -40,6 +40,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += listOf("x86_64") }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
@@ -64,28 +67,39 @@ abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : 
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
     @get:Internal abstract val crateDir: DirectoryProperty
     @get:Internal abstract val ndkDir: DirectoryProperty
+    @get:Input abstract val abis: ListProperty<String>
 
     @TaskAction
     fun build() {
         exec.exec {
             workingDir(crateDir.get().asFile)
             environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
-            commandLine("cargo", "ndk", "-t", "arm64-v8a", "-P", "26", "-o", outDir.get().asFile.absolutePath, "build", "--release")
+            commandLine(
+                listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
+                    listOf("-P", "26", "-o", outDir.get().asFile.absolutePath, "build", "--release"),
+            )
         }
     }
 }
 
 val repo: File = rootDir.parentFile
-val cargoBuild = tasks.register<CargoNdk>("cargoBuild") {
-    description = "Builds libsidenav_bridge.so for Android with cargo-ndk"
+// release: phones only; debug: also x86_64, so the router runs natively in the emulator
+fun cargoBuild(name: String, abiList: List<String>) = tasks.register<CargoNdk>(name) {
+    description = "Builds libsidenav_bridge.so for ${abiList.joinToString()} with cargo-ndk"
     crateDir.set(repo.resolve("bridge"))
     ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
+    abis.set(abiList)
     for (crate in listOf("bridge", "router", "search")) {
         sources.from(repo.resolve("$crate/src"), repo.resolve("$crate/Cargo.toml"), repo.resolve("$crate/Cargo.lock"))
     }
 }
+val cargoBuildRelease = cargoBuild("cargoBuildRelease", listOf("arm64-v8a"))
+val cargoBuildDebug = cargoBuild("cargoBuildDebug", listOf("arm64-v8a", "x86_64"))
 androidComponents {
-    onVariants { v -> v.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoNdk::outDir) }
+    onVariants { v ->
+        val task = if (v.buildType == "debug") cargoBuildDebug else cargoBuildRelease
+        v.sources.jniLibs?.addGeneratedSourceDirectory(task, CargoNdk::outDir)
+    }
 }
 
 dependencies {
