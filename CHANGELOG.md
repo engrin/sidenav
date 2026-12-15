@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Switches that are off are now clearly visible on the dark background; "Fahrspur ansagen" greys out as a whole
   while voice output is off.
 - The example in "Korrekturen" no longer ends with a stray `\"`.
+- Routes avoid turns that the lane arrows on the map do not allow (e.g. at Gabelsbergerstraße / Oskar-von-Miller-Ring
+  in Munich), so the lane advice there now names the right lanes.
 
 ## [0.9] - 2026-12-15
 
