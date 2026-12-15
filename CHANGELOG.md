@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card, the lanes to take in white, and the announcement before the turn says which to use ("Die linke Spur
   benutzen", "Beide Spuren"). When the next manoeuvre follows at once, it picks the lanes that suit both. Needs maps
   in the new format 6.
+- "Sprachausgabe" → "Fahrspur ansagen": switch off the spoken lane advice; the lanes still show while driving.
 - Search by postcode: typing a postcode alone ("86929") lists its towns, from three digits on while typing. Needs
   maps in the new format 6.
 
