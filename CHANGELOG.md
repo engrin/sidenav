@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- "Korrekturen": a "Korrekturen verwenden" switch turns your map corrections off (routes then use the map alone,
+  the file is kept) and on again; "Alle löschen" deletes the corrections file from the phone.
+
 ### Fixed
 
 - Routes no longer turn around through the gap in the middle of a dual carriageway on main roads (announced as
