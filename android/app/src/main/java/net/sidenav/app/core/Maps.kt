@@ -19,6 +19,9 @@ data class MapFile(val kind: String, val name: String, val url: String, val size
 /** A downloadable region; [date] is the day of the OSM extract it was built from. */
 data class MapRegion(val id: String, val name: String, val date: String, val files: List<MapFile>) {
     val size get() = files.sumOf { it.size }
+
+    /** The same files (by SHA-256): maps of another .snr format can carry the same date. */
+    fun sameFiles(o: MapRegion) = files.map { it.sha256 }.toSet() == o.files.map { it.sha256 }.toSet()
 }
 
 /** Download progress over all files of a region. */

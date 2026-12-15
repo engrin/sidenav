@@ -107,7 +107,7 @@ private fun RegionCard(
         }
         Text(
             when {
-                have != null && have.date == r.date -> "Installiert, Stand ${date(have.date)}"
+                have != null && have.sameFiles(r) -> "Installiert, Stand ${date(have.date)}"
                 have != null -> "Installiert: Stand ${date(have.date)} · neu: Stand ${date(r.date)}"
                 manual -> "Von Hand kopiert (Stand unbekannt) · verfügbar: Stand ${date(r.date)}"
                 else -> "Stand ${date(r.date)}"
@@ -129,7 +129,7 @@ private fun RegionCard(
             }
             m.progress != null -> Text("Ein anderer Download läuft.", fontSize = 14.sp, color = C.muted)
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (have == null || have.date != r.date) {
+                if (have == null || !have.sameFiles(r)) {
                     Button(onClick = { onDownload(r) }, modifier = Modifier.height(48.dp)) {
                         Text(if (have != null || manual) "Aktualisieren" else "Herunterladen", fontSize = 16.sp)
                     }
