@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8] - 2026-12-15
+
 ### Added
 
 - "Korrekturen": a "Korrekturen verwenden" switch turns your map corrections off (routes then use the map alone,
@@ -135,7 +137,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.7...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.8...HEAD
+[0.8]: https://github.com/engrin/sidenav/compare/v0.7...v0.8
 [0.7]: https://github.com/engrin/sidenav/compare/v0.6...v0.7
 [0.6]: https://github.com/engrin/sidenav/compare/v0.5...v0.6
 [0.5]: https://github.com/engrin/sidenav/compare/v0.4...v0.5
