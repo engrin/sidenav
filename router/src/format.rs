@@ -12,7 +12,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
-pub const VERSION: u32 = 5;
+/// 6: `EdgeInfo::destination` (bit 26 of the edge info) and the lane sections (`S_LANE_*`); a format-5 file lacks
+/// them and is refused, not misread.
+pub const VERSION: u32 = 6;
 const HEADER: usize = 64;
 
 pub const S_NODE_LAT: usize = 0; // i32[n] degrees * 1e7
@@ -37,7 +39,46 @@ pub const S_GRID_EDGE: usize = 18; // u32[] edges touching each cell
 pub const S_CTRL_DEDGE: usize = 19; // u32[c] directed edges whose head node has a traffic control, sorted
 pub const S_CTRL_KIND: usize = 20; // u32[c] Control as u32
 pub const S_EDGE_LIMIT: usize = 21; // u32[m] posted speed limit km/h: fwd | bwd << 8; 0 = unknown, 255 = none
-pub const NSEC: usize = 22;
+pub const S_LANE_DEDGE: usize = 22; // u32[l] directed edges with lane data, sorted
+pub const S_LANE_PAT: usize = 23; // u32[l] index into the lane patterns | NO_ARROWS
+pub const S_LANE_FIRST: usize = 24; // u32[p+1] index into S_LANE_MASK: the lanes of each pattern, left to right
+pub const S_LANE_MASK: usize = 25; // u32[] one per lane: `lane` bits
+pub const NSEC: usize = 26;
+
+/// `S_LANE_PAT` bit: only the number of lanes is known (`lanes`), no `turn:lanes` arrows.
+pub const NO_ARROWS: u32 = 1 << 31;
+
+/// Lane arrows (`turn:lanes`, OSM wiki Key:turn), one bit each; a lane without arrows (`none` or empty) is 0.
+pub mod lane {
+    pub const THROUGH: u32 = 1;
+    pub const LEFT: u32 = 2;
+    pub const SLIGHT_LEFT: u32 = 4;
+    pub const SHARP_LEFT: u32 = 8;
+    pub const RIGHT: u32 = 16;
+    pub const SLIGHT_RIGHT: u32 = 32;
+    pub const SHARP_RIGHT: u32 = 64;
+    pub const REVERSE: u32 = 128;
+    pub const MERGE_TO_LEFT: u32 = 256;
+    pub const MERGE_TO_RIGHT: u32 = 512;
+    /// not for cars: a bus or bicycle lane (`psv:lanes`, `bus:lanes`, `motor_vehicle:lanes`, ...)
+    pub const NO_CAR: u32 = 1 << 15;
+    /// The OSM values, in the order an arrow strip draws them in one lane (left to right).
+    pub const NAMES: [(u32, &str); 10] = [
+        (REVERSE, "reverse"),
+        (SHARP_LEFT, "sharp_left"),
+        (LEFT, "left"),
+        (SLIGHT_LEFT, "slight_left"),
+        (THROUGH, "through"),
+        (SLIGHT_RIGHT, "slight_right"),
+        (RIGHT, "right"),
+        (SHARP_RIGHT, "sharp_right"),
+        (MERGE_TO_LEFT, "merge_to_left"),
+        (MERGE_TO_RIGHT, "merge_to_right"),
+    ];
+    pub fn name(bit: u32) -> &'static str {
+        NAMES.iter().find(|n| n.0 == bit).map_or("none", |n| n.1)
+    }
+}
 
 /// `S_EDGE_LIMIT` value for "no speed limit" (`maxspeed=none`, German motorways without a sign).
 pub const LIMIT_NONE: u8 = 255;
@@ -94,6 +135,10 @@ pub struct EdgeInfo {
     pub tunnel: bool,
     /// a farm or field track (`highway=track`, also flagged `driveway`): no side demand when arriving on it
     pub track: bool,
+    /// a service road only for those going there (`access=destination|customers`, `service=parking_aisle|
+    /// drive-through`: car parks, petrol station forecourts): like a driveway, only the first or last piece of a
+    /// route, never a way through nor a loop to turn around (format 6)
+    pub destination: bool,
 }
 
 impl EdgeInfo {
@@ -107,6 +152,7 @@ impl EdgeInfo {
             | (self.driveway as u32) << 23
             | (self.tunnel as u32) << 24
             | (self.track as u32) << 25
+            | (self.destination as u32) << 26
     }
     pub fn unpack(v: u32) -> EdgeInfo {
         EdgeInfo {
@@ -119,6 +165,7 @@ impl EdgeInfo {
             driveway: v >> 23 & 1 == 1,
             tunnel: v >> 24 & 1 == 1,
             track: v >> 25 & 1 == 1,
+            destination: v >> 26 & 1 == 1,
         }
     }
     pub fn speed(&self, dir: u32) -> u8 {
@@ -410,6 +457,18 @@ impl Graph {
         let ds = self.u32s(S_CTRL_DEDGE);
         let i = ds.binary_search(&d).ok()?;
         Control::from_u32(self.u32s(S_CTRL_KIND)[i])
+    }
+
+    /// The lanes at the end of directed edge `d`, left to right in the driving direction, as `lane` bits; the bool
+    /// says whether they carry arrows (`turn:lanes`) or only their number is known (`lanes`). None: not mapped, or
+    /// a single lane without arrows.
+    pub fn lanes(&self, d: u32) -> Option<(&[u32], bool)> {
+        let ds = self.u32s(S_LANE_DEDGE);
+        let i = ds.binary_search(&d).ok()?;
+        let p = self.u32s(S_LANE_PAT)[i];
+        let k = (p & !NO_ARROWS) as usize;
+        let f = self.u32s(S_LANE_FIRST);
+        Some((&self.u32s(S_LANE_MASK)[f[k] as usize..f[k + 1] as usize], p & NO_ARROWS == 0))
     }
 
     pub fn control_count(&self) -> usize {

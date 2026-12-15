@@ -295,6 +295,41 @@ pub fn phrase(st: &Step, compass: &str) -> (String, String) {
     (join(&short, on), short)
 }
 
+/// The lane advice for the announcement before a manoeuvre, counting car lanes only: "die linke Spur benutzen",
+/// "die zwei rechten Spuren benutzen", "die mittlere Spur benutzen", "die zweite Spur von links benutzen"; when every
+/// lane fits "beide Spuren" / "alle Spuren" (the design's "Ansageplan"). Empty when no lane fits or the lanes to
+/// take are not side by side.
+pub fn lanes(lanes: &[crate::lanes::Lane]) -> String {
+    let ok: Vec<bool> = lanes.iter().filter(|l| l.car).map(|l| l.ok).collect();
+    let n = ok.len();
+    let (Some(a), Some(b)) = (ok.iter().position(|&x| x), ok.iter().rposition(|&x| x)) else { return String::new() };
+    if ok[a..=b].contains(&false) || n < 2 {
+        return String::new();
+    }
+    let k = b - a + 1;
+    if k == n {
+        return if n == 2 { "beide Spuren".into() } else { "alle Spuren".into() };
+    }
+    let (right_of, left_of) = (n - 1 - b, a);
+    let which = if left_of == 0 {
+        if k == 1 { "die linke Spur".to_string() } else { format!("die {} linken Spuren", number(k as u32)) }
+    } else if right_of == 0 {
+        if k == 1 { "die rechte Spur".to_string() } else { format!("die {} rechten Spuren", number(k as u32)) }
+    } else if left_of == right_of {
+        if k == 1 { "die mittlere Spur".to_string() } else { format!("die {} mittleren Spuren", number(k as u32)) }
+    } else {
+        // counted from the nearer edge: "die zweite Spur von rechts", "die zweite und dritte Spur von links"
+        let (from, word) = if left_of <= right_of { (left_of + 1, "links") } else { (right_of + 1, "rechts") };
+        let (lo, hi) = (from as u32, (from + k - 1) as u32);
+        match k {
+            1 => format!("die {} Spur von {word}", ordinal(lo)),
+            2 => format!("die {} und {} Spur von {word}", ordinal(lo), ordinal(hi)),
+            _ => format!("die {} bis {} Spur von {word}", ordinal(lo), ordinal(hi)),
+        }
+    };
+    format!("{which} benutzen")
+}
+
 /// Puts the verb at the end, closing an apposition with a comma: "die Ausfahrt Richtung Garmischer Straße, B zwei R,
 /// nehmen".
 fn verb_last(head: &str, verb: &str) -> String {
@@ -348,6 +383,11 @@ mod tests {
             text: String::new(),
             say: String::new(),
             say_short: String::new(),
+            lanes: None,
+            say_lanes: String::new(),
+            approach_lanes: 0,
+            approach_arrows: false,
+            lane_speed: 0.0,
             from_road: String::new(),
             bend: false,
             dead_end: false,
@@ -412,6 +452,33 @@ mod tests {
         assert_eq!(p(Kind::Fork, Modifier::SlightRight, "A 96", "→ A 99").0, "rechts halten Richtung A neunundneunzig");
         assert!(stays_on("Plinganserstraße (B 11)", "Plinganserstraße (B 11)"));
         assert!(!stays_on("", "B 11"));
+    }
+
+    #[test]
+    fn lane_advice() {
+        use crate::lanes::Lane;
+        let l = |ok: &[u8]| -> String {
+            let v: Vec<Lane> = ok.iter().map(|&o| Lane { dirs: vec!["none"], ok: o == 1, use_: None, car: o != 2 }).collect();
+            lanes(&v)
+        };
+        assert_eq!(l(&[1, 0, 0]), "die linke Spur benutzen");
+        assert_eq!(l(&[1, 1, 0]), "die zwei linken Spuren benutzen");
+        assert_eq!(l(&[0, 0, 1]), "die rechte Spur benutzen");
+        assert_eq!(l(&[0, 1, 1, 1]), "die drei rechten Spuren benutzen");
+        assert_eq!(l(&[0, 1, 0]), "die mittlere Spur benutzen");
+        assert_eq!(l(&[0, 1, 1, 0]), "die zwei mittleren Spuren benutzen");
+        assert_eq!(l(&[0, 1, 0, 0]), "die zweite Spur von links benutzen");
+        assert_eq!(l(&[0, 0, 1, 0]), "die zweite Spur von rechts benutzen");
+        assert_eq!(l(&[0, 1, 1, 0, 0]), "die zweite und dritte Spur von links benutzen");
+        assert_eq!(l(&[0, 0, 1, 1, 0]), "die zweite und dritte Spur von rechts benutzen");
+        assert_eq!(l(&[1, 1]), "beide Spuren");
+        assert_eq!(l(&[1, 1, 1]), "alle Spuren");
+        // a bus lane on the right is not counted: the two car lanes both fit
+        assert_eq!(l(&[1, 1, 2]), "beide Spuren");
+        assert_eq!(l(&[0, 1, 2]), "die rechte Spur benutzen");
+        // not side by side, or none: nothing to say
+        assert_eq!(l(&[1, 0, 1]), "");
+        assert_eq!(l(&[0, 0]), "");
     }
 
     #[test]

@@ -83,6 +83,21 @@ pub struct Step {
     pub say: String,
     /// The same without the road, for "Danach …" ("links abbiegen").
     pub say_short: String,
+    /// Lanes on the approach, left to right, with the ones to take; only where the map has lane arrows. See
+    /// [`crate::lanes`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lanes: Option<Vec<crate::lanes::Lane>>,
+    /// The lane advice to speak with the announcement before the manoeuvre ("die linke Spur benutzen", "beide
+    /// Spuren"); empty without one.
+    pub say_lanes: String,
+    /// Number of lanes on the approach when the map knows it (0: not mapped), and whether they have arrows.
+    #[serde(skip)]
+    pub approach_lanes: u8,
+    #[serde(skip)]
+    pub approach_arrows: bool,
+    /// Speed after the manoeuvre (m/s), for the look-ahead.
+    #[serde(skip)]
+    pub lane_speed: f64,
     /// Road of the step before, the one the driver was told about last: tells "stay on the A 96" from "onto the A 96".
     #[serde(skip)]
     pub from_road: String,
@@ -366,6 +381,11 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
             text: String::new(),
             say: String::new(),
             say_short: String::new(),
+            lanes: None,
+            say_lanes: String::new(),
+            approach_lanes: 0,
+            approach_arrows: false,
+            lane_speed: 0.0,
             from_road: String::new(),
             bend: false,
             dead_end: false,
@@ -479,11 +499,14 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
     for i in 1..steps.len() {
         steps[i].from_road = steps[i - 1].road.clone();
     }
+    let cum: Vec<f64> = lens.iter().scan(0.0, |a, &l| { *a += l; Some(*a) }).collect();
+    crate::lanes::advise(g, &path.dedges, &cum, &mut steps);
     // words after merging, so joined steps read as one; speech is German only (the app is German)
     for s in &mut steps {
         s.text = text(s, path.arrive_side, lang);
         if lang == Lang::De {
             (s.say, s.say_short) = crate::speech::phrase(s, compass(s.bearing_after, lang));
+            s.say_lanes = s.lanes.as_deref().map(crate::speech::lanes).unwrap_or_default();
         }
     }
     Route {
@@ -531,6 +554,11 @@ mod tests {
             text: String::new(),
             say: String::new(),
             say_short: String::new(),
+            lanes: None,
+            say_lanes: String::new(),
+            approach_lanes: 0,
+            approach_arrows: false,
+            lane_speed: 0.0,
             from_road: String::new(),
             bend: false,
             dead_end: false,

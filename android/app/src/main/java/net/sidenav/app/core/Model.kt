@@ -52,7 +52,17 @@ data class Step(
     val say: String = "",
     /** The same without the road, for "Danach …". */
     val sayShort: String = "",
+    /** Lanes on the approach, left to right; null where the map has no lane arrows. */
+    val lanes: List<Lane>? = null,
+    /** Lane advice spoken with the announcement before the manoeuvre ("die linke Spur benutzen"); empty without. */
+    val sayLanes: String = "",
 )
+
+/**
+ * One lane before a manoeuvre: its arrows as OSM names ("left", "through", "slight_right", …; "none" without
+ * arrows), whether to take it, the arrow that fits ([use], only on lanes to take) and whether cars may use it.
+ */
+data class Lane(val dirs: List<String>, val ok: Boolean, val use: String? = null, val car: Boolean = true)
 
 data class Route(
     val distanceM: Double,
@@ -172,7 +182,19 @@ object Json {
         text = o.getString("text"),
         say = o.optString("say"),
         sayShort = o.optString("say_short"),
+        lanes = o.optJSONArray("lanes")?.let { a -> (0 until a.length()).map { lane(a.getJSONObject(it)) } },
+        sayLanes = o.optString("say_lanes"),
     )
+
+    private fun lane(o: JSONObject): Lane {
+        val d = o.getJSONArray("dirs")
+        return Lane(
+            dirs = (0 until d.length()).map { d.getString(it) },
+            ok = o.getBoolean("ok"),
+            use = o.str("use"),
+            car = o.optBoolean("car", true),
+        )
+    }
 
     private fun latLon(o: JSONObject) = LatLon(o.getDouble("lat"), o.getDouble("lon"))
 
