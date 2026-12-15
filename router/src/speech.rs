@@ -287,6 +287,10 @@ pub fn phrase(st: &Step, compass: &str) -> (String, String) {
     if matches!(kind, Kind::Turn | Kind::Fork) && stays_on(&st.from_road, &st.road) {
         return (format!("{short} und {} bleiben", s.dat), short);
     }
+    // onto another road: "links halten und auf die Brudermühlstraße fahren", not "links halten auf die …"
+    if kind == Kind::Fork && !st.road.is_empty() && !st.road.starts_with(crate::guide::TOWARD) {
+        return (format!("{short} und {}", verb_last(&s.acc, "fahren")), short);
+    }
     // driving on a road takes the dative ("weiter auf der …"), turning onto one the accusative ("auf die …")
     let on = match (kind, m) {
         (Kind::Depart, _) | (Kind::Turn | Kind::Continue, Some(Straight) | None) => &s.dat,
@@ -448,7 +452,8 @@ mod tests {
         assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "A 96", "A 96"), ("links halten und auf der A sechsundneunzig bleiben".into(), "links halten".into()));
         assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "Garmischer Straße (B 2R)", "B 2R").0, "links halten und auf der B zwei R bleiben");
         assert_eq!(p(Kind::Turn, Modifier::Right, "Hauptstraße", "Hauptstraße").0, "rechts abbiegen und auf der Hauptstraße bleiben");
-        assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "B 2R", "Brudermühlstraße (B 2R;B 11)").0, "links halten auf die Brudermühlstraße, B zwei R");
+        assert_eq!(p(Kind::Fork, Modifier::SlightLeft, "B 2R", "Brudermühlstraße (B 2R;B 11)").0, "links halten und auf die Brudermühlstraße, B zwei R, fahren");
+        assert_eq!(p(Kind::Fork, Modifier::SlightRight, "A 96", "Lindauer Autobahn").0, "rechts halten und auf die Lindauer Autobahn fahren");
         assert_eq!(p(Kind::Fork, Modifier::SlightRight, "A 96", "→ A 99").0, "rechts halten Richtung A neunundneunzig");
         assert!(stays_on("Plinganserstraße (B 11)", "Plinganserstraße (B 11)"));
         assert!(!stays_on("", "B 11"));
