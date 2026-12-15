@@ -133,6 +133,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val voicePrefs = app.getSharedPreferences("voice", Context.MODE_PRIVATE)
     private val _voiceOn = MutableStateFlow(voicePrefs.getBoolean("on", true))
     val voiceOn: StateFlow<Boolean> = _voiceOn
+    private val _lanesOn = MutableStateFlow(voicePrefs.getBoolean("lanes", true))
+    val lanesOn: StateFlow<Boolean> = _lanesOn
     private var navigator: Navigator? = null
     private var overSpeed = OverSpeed()
     private var navJobs: List<Job> = emptyList()
@@ -286,7 +288,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val route = (s.routes[s.optimize] as? RouteResult.Ok)?.route ?: return
         val dest = s.destination ?: return
         stopNav()
-        navigator = Navigator(route)
+        navigator = Navigator(route).also { it.sayLanes = _lanesOn.value }
         overSpeed = OverSpeed()
         _nav.value = NavUi(route, dest, s.side, s.optimize, simulating = simulate)
         lastFixAt = System.currentTimeMillis()
@@ -316,6 +318,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _voiceOn.value = on
         voicePrefs.edit().putBoolean("on", on).apply()
         if (!on) voice.stop()
+    }
+
+    /** "Fahrspur ansagen": speak the lane advice before a manoeuvre; also for the drive under way. */
+    fun lanesOn(on: Boolean) {
+        _lanesOn.value = on
+        voicePrefs.edit().putBoolean("lanes", on).apply()
+        navigator?.sayLanes = on
     }
 
     fun testVoice() = voice.say("In 300 Metern links abbiegen auf die Plinganserstraße, B elf.", interrupt = true)
@@ -354,7 +363,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_nav.value == null) return@launch
             if (r is RouteResult.Ok) {
-                navigator = Navigator(r.route, announceStart = false)
+                navigator = Navigator(r.route, announceStart = false).also { it.sayLanes = _lanesOn.value }
                 _nav.update { it?.copy(route = r.route, rerouting = false) }
             } else {
                 _nav.update { it?.copy(rerouting = false) }
