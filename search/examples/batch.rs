@@ -266,6 +266,15 @@ fn main() {
                     rec["detour"] = json!(if straight > 1.0 { r.distance_m / straight } else { 0.0 });
                     rec["uturn_steps"] = json!(uturn_steps);
                     rec["last_road"] = json!(last_road);
+                    // lane advice: per manoeuvre the lanes on its approach (0 = not mapped), whether they have arrows,
+                    // and the advice given
+                    rec["lanes"] = json!(r
+                        .steps
+                        .iter()
+                        .filter(|s| !matches!(s.kind, sidenav_router::guide::Kind::Depart | sidenav_router::guide::Kind::Arrive))
+                        .map(|s| json!({"kind": s.kind, "n": s.approach_lanes, "arrows": s.approach_arrows,
+                            "advice": s.lanes.is_some(), "say": s.say_lanes, "lat": s.location.lat, "lon": s.location.lon}))
+                        .collect::<Vec<_>>());
                     rec["instructions"] = json!(r.steps.iter().map(|s| format!("{} [{:.0} m]", s.text, s.distance_m)).collect::<Vec<_>>());
                     // ---- the same search again, untimed, for the edges behind the route
                     if let Ok(path) = route::route(&g, pf, P::new(dest.lat, dest.lon), &opts) {
@@ -311,6 +320,32 @@ fn main() {
                         rec["driveway_idx"] = json!(driveways);
                         let service = path.dedges.iter().filter(|&&d| g.info(d >> 1).class == class::SERVICE).map(|&d| g.edge_len_m(d >> 1)).sum::<f64>();
                         rec["service_m"] = json!(service);
+                        // service roads driven between two public roads (car parks, forecourts, alleys): a way
+                        // through, or a turnaround when the route comes back out onto the road it left
+                        let mut passes = Vec::new();
+                        let mut k = 0;
+                        while k < path.dedges.len() {
+                            let svc = |d: u32| g.info(d >> 1).class == class::SERVICE;
+                            if !svc(path.dedges[k]) {
+                                k += 1;
+                                continue;
+                            }
+                            let i = k;
+                            while k < path.dedges.len() && svc(path.dedges[k]) {
+                                k += 1;
+                            }
+                            if i > 0 && k < path.dedges.len() {
+                                let (a, b) = (path.dedges[i - 1], path.dedges[k]);
+                                let np = g.node(g.d_tail(path.dedges[i]));
+                                let len: f64 = path.dedges[i..k].iter().map(|&d| g.edge_len_m(d >> 1)).sum();
+                                passes.push(json!({
+                                    "from_road": g.edge_name(a >> 1), "to_road": g.edge_name(b >> 1),
+                                    "same_road": a >> 1 == b >> 1 || (!g.edge_name(a >> 1).is_empty() && g.edge_name(a >> 1) == g.edge_name(b >> 1)),
+                                    "len_m": len, "at_node": [np.lat, np.lon],
+                                }));
+                            }
+                        }
+                        rec["service_passes"] = json!(passes);
                     }
                     if side != Side::Any && !r.side_satisfied {
                         rec["side_candidates"] = side_candidates(&g, P::new(dest.lat, dest.lon), dest.target_street.as_deref(), side);

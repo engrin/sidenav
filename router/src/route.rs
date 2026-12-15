@@ -394,9 +394,10 @@ pub fn street_key(name: &str) -> String {
 }
 
 /// Whether a route that has driven `d` (a service road, driveway or track) may now join a public road: not when the
-/// service roads since the last public road include a driveway or track, unless they lead back to the start. So
-/// driveways and tracks are only the first or last piece of a route, never a shortcut, but the service roads behind
-/// them (a farm road reached over a track) can be the destination.
+/// service roads since the last public road include a driveway, track or customers-only service road (car park,
+/// petrol station forecourt, drive-through: `EdgeInfo::destination`), unless they lead back to the start. So these
+/// are only the first or last piece of a route, never a shortcut nor a loop to turn around, but the service roads
+/// behind them (a farm road reached over a track) can be the destination.
 fn may_leave_service(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
     let mut cur = d;
     let mut seen = false;
@@ -405,7 +406,7 @@ fn may_leave_service(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
         if i.class != class::SERVICE {
             return !seen;
         }
-        seen |= i.driveway;
+        seen |= i.driveway || i.destination;
         match parent.get(&cur) {
             Some(&p) if p | 1 == START => return true,
             Some(&p) => cur = p,
@@ -634,8 +635,8 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
             let head = g.d_head(d);
             let base = gc + ms(cost_of(d));
             for &b in g.out(head) {
-                // Driveways and tracks: drive in when the destination may lie inside, never turn around in one, and
-                // come out onto a public road only when the route started inside.
+                // Driveways, tracks, car parks and forecourts: drive in when the destination may lie inside, never
+                // turn around in one, and come out onto a public road only when the route started inside.
                 let (di, bi) = (g.info(d >> 1), g.info(b >> 1));
                 if di.driveway && b == d ^ 1 {
                     continue;

@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sidenav.app.NavUi
 import net.sidenav.app.core.Format
+import net.sidenav.app.core.Lane
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.Side
 import net.sidenav.app.core.Step
@@ -88,7 +92,7 @@ fun NavScreen(
             if (st == null) {
                 Notice(if (n.gpsLost) "Kein GPS-Signal …" else "Warte auf GPS …")
             } else {
-                ManeuverCard(n, st.next, st.toNext, st.then)
+                ManeuverCard(n, st.next, st.toNext, st.then, st.speed)
             }
             when {
                 n.rerouting -> Notice("Neue Route wird berechnet …")
@@ -161,7 +165,7 @@ private fun Notice(text: String) {
 }
 
 @Composable
-private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?) {
+private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?, speed: Double) {
     val step = n.route.steps[next]
     val arrive = next == n.route.steps.lastIndex
     Column(Modifier.fillMaxWidth().background(Banner, RoundedCornerShape(20.dp))) {
@@ -175,6 +179,10 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?) {
                     color = if (arrive) C.side else C.text,
                 )
             }
+        }
+        val lanes = step.lanes
+        if (!arrive && lanes != null && toNext <= maxOf(LANES_FROM_M, speed * LANES_FROM_S)) {
+            LaneStrip(lanes, step.sayLanes)
         }
         if (then != null) {
             val t = n.route.steps[then]
@@ -191,6 +199,84 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?) {
                     fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** The lane strip shows from this far before the manoeuvre (or this many seconds at the current speed). */
+private const val LANES_FROM_M = 500.0
+private const val LANES_FROM_S = 30.0
+
+private val LaneDim = Color(0xFF56708C)
+private val LaneDivider = Color(0xFF3A4F66)
+
+/**
+ * The lanes before the manoeuvre, as in the design: one box per lane, left to right, with its arrows; the arrow to
+ * follow in the lanes to take is white, everything else dim. Next to it the advice in words ("Beide Spuren").
+ */
+@Composable
+private fun LaneStrip(lanes: List<Lane>, say: String) {
+    val label = say.removeSuffix(" benutzen").replaceFirstChar { it.titlecase() }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.background(BannerDark, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 6.dp)
+                .height(IntrinsicSize.Min)
+                .semantics { contentDescription = "Fahrspuren: " + label.ifEmpty { "${lanes.count { it.ok }} von ${lanes.size}" } },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            lanes.forEachIndexed { i, lane ->
+                if (i > 0) Box(Modifier.width(2.dp).fillMaxHeight().background(LaneDivider))
+                Canvas(Modifier.size(width = if (lanes.size > 5) 30.dp else 40.dp, height = 44.dp)) { lane(lane) }
+            }
+        }
+        if (label.isNotEmpty()) {
+            Text(label, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = BannerText, maxLines = 2)
+        }
+    }
+}
+
+/** Angle of a lane arrow, degrees to the right of straight on; null for a U-turn. */
+private fun laneAngle(dir: String): Float? = when (dir) {
+    "slight_right" -> 45f
+    "right" -> 90f
+    "sharp_right" -> 135f
+    "slight_left" -> -45f
+    "left" -> -90f
+    "sharp_left" -> -135f
+    "merge_to_left" -> -30f
+    "merge_to_right" -> 30f
+    "reverse" -> null
+    else -> 0f // through, none
+}
+
+/** One lane's arrows in a 40 × 44 box: dim ones first, the one to follow on top in white. */
+private fun DrawScope.lane(lane: Lane) {
+    val s = size.height / 44f
+    val w = 5f * s
+    val cx = size.width / 2
+    val mid = Offset(cx, 24f * s)
+    val stroke = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val order = lane.dirs.sortedBy { lane.ok && it == lane.use }
+    for (d in order) {
+        val color = if (lane.ok && d == lane.use) C.text else LaneDim
+        val a = laneAngle(d)
+        if (a == null) {
+            val p = Path().apply {
+                moveTo(cx + 6f * s, 40f * s); lineTo(cx + 6f * s, 18f * s)
+                cubicTo(cx + 6f * s, 6f * s, cx - 8f * s, 6f * s, cx - 8f * s, 18f * s); lineTo(cx - 8f * s, 30f * s)
+            }
+            drawPath(p, color, style = stroke)
+            drawPath(Path().apply { moveTo(cx - 14f * s, 24f * s); lineTo(cx - 8f * s, 31f * s); lineTo(cx - 2f * s, 24f * s) }, color, style = stroke)
+            continue
+        }
+        drawLine(color, Offset(cx, 40f * s), mid, w, StrokeCap.Round)
+        rotate(a, mid) {
+            drawLine(color, mid, Offset(cx, 9f * s), w, StrokeCap.Round)
+            drawPath(Path().apply { moveTo(cx - 7f * s, 15f * s); lineTo(cx, 8f * s); lineTo(cx + 7f * s, 15f * s) }, color, style = stroke)
         }
     }
 }

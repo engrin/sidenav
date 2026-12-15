@@ -37,7 +37,7 @@ data class NavState(
 /**
  * Follows a route with GPS fixes: snaps each fix onto the route, finds the next step and says when to announce it.
  * Announcements are timed by seconds to the manoeuvre (the design's "Ansageplan"): an early one ≈60 s before, one
- * ≈20 s before, "Jetzt …" ≈5 s before, "Danach …" when the next manoeuvre follows within 10 s, the destination side
+ * ≈20 s before (with the lane advice, [Step.sayLanes]), "Jetzt …" ≈5 s before, "Danach …" when the next manoeuvre follows within 10 s, the destination side
  * ≈20 s before arriving, and the arrival. Plain Kotlin, no Android: the unit tests drive it.
  *
  * [announceStart]: speak the departure ("Fahren Sie Richtung …") on the first fix; false after a new route.
@@ -171,7 +171,9 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
             if (j == route.steps.lastIndex) " Danach " + destinationShort() else " Danach ${route.steps[j].sayShort}."
         } else ""
         if (st.say.isEmpty() && !arrive) return null
-        return sentence(text) + danach
+        // lane advice belongs to the announcement before the manoeuvre (the design's "Ansage mit Spur")
+        val lanes = if (stage == 2 && !arrive && st.sayLanes.isNotEmpty()) " " + sentence(st.sayLanes) else ""
+        return sentence(text) + lanes + danach
     }
 
     private fun destination(d: Double): String = when (route.arriveSide) {
