@@ -115,6 +115,9 @@ pub struct Snap {
     /// > 0: the input point lies left of the edge's from -> to direction, < 0: right.
     pub cross: f64,
     pub input: P,
+    /// The snapped point lies at the edge's first or last node (within `AT_END_M`): the input point is beside or
+    /// beyond that end, and `cross`, measured against the edge's line, tells nothing for a car leaving that node.
+    pub at_end: bool,
 }
 
 impl Snap {
@@ -127,6 +130,35 @@ impl Snap {
         let left_of_fwd = self.cross > 0.0;
         Some(if left_of_fwd == (dir == 0) { Side::Left } else { Side::Right })
     }
+}
+
+/// A snapped point this close to an edge's end node, metres, lies at that node (`Snap::at_end`).
+const AT_END_M: f64 = 0.5;
+
+/// The closest point to `p` on edge `e` with the polyline `pts`.
+fn snap_to(e: u32, pts: &[P], p: P) -> Snap {
+    let total = polyline_len(pts).max(1e-9);
+    let mut along = 0.0;
+    let mut s: Option<Snap> = None;
+    for (i, w) in pts.windows(2).enumerate() {
+        let seg_len = dist(w[0], w[1]);
+        let pr = project(p, w[0], w[1]);
+        if s.as_ref().map_or(true, |b| pr.dist < b.dist) {
+            let at = along + pr.t * seg_len;
+            s = Some(Snap {
+                edge: e,
+                seg: i,
+                frac: (at / total).clamp(0.0, 1.0),
+                dist: pr.dist,
+                point: pr.point,
+                cross: pr.cross,
+                input: p,
+                at_end: at <= AT_END_M || total - at <= AT_END_M,
+            });
+        }
+        along += seg_len;
+    }
+    s.expect("an edge has at least two points")
 }
 
 /// All edges within `radius_m` of `p`, the closest point on each, nearest first.
@@ -147,27 +179,8 @@ pub fn snap(g: &Graph, p: P, radius_m: f64) -> Vec<Snap> {
                 if best.contains_key(&e) {
                     continue;
                 }
-                let pts = g.edge_points(e);
-                let total = polyline_len(&pts).max(1e-9);
-                let mut along = 0.0;
-                let mut s: Option<Snap> = None;
-                for (i, w) in pts.windows(2).enumerate() {
-                    let seg_len = dist(w[0], w[1]);
-                    let pr = project(p, w[0], w[1]);
-                    if s.as_ref().map_or(true, |b| pr.dist < b.dist) {
-                        s = Some(Snap {
-                            edge: e,
-                            seg: i,
-                            frac: ((along + pr.t * seg_len) / total).clamp(0.0, 1.0),
-                            dist: pr.dist,
-                            point: pr.point,
-                            cross: pr.cross,
-                            input: p,
-                        });
-                    }
-                    along += seg_len;
-                }
-                if let Some(s) = s.filter(|s| s.dist <= radius_m) {
+                let s = snap_to(e, &g.edge_points(e), p);
+                if s.dist <= radius_m {
                     best.insert(e, s);
                 }
             }
@@ -228,6 +241,9 @@ struct Target {
     snap: usize,
     /// seconds from the tail of `dedge` to the destination, plus snapping preference
     cost: f64,
+    /// `dedge` leaves the node the destination lies beyond (`Snap::at_end`): no final state when reached by turning
+    /// round at that node, only when turning in from another road
+    no_uturn: bool,
 }
 
 /// Real seconds a U-turn takes; the search may charge more (`Options::uturn_penalty`) to avoid them.
@@ -337,6 +353,10 @@ fn gap_uturn_cost(g: &Graph, a: u32, b: u32, opts: &Options) -> Option<f64> {
 /// opposite. Directed edge ids stay below this bit.
 const IN_GAP: u32 = 1 << 31;
 
+/// State bit: a `Target::no_uturn` edge entered by turning round at its tail, so no final state. Kept apart from
+/// the same edge entered from another road, which may still end there. Directed edge ids stay below this bit.
+const TURNED: u32 = 1 << 30;
+
 /// Search cost of a turn against the lane arrows (see [`against_arrows`]): a penalty rather than a ban, so a wrongly
 /// tagged lane makes a route longer, never impossible.
 const AGAINST_ARROWS_S: f64 = 60.0;
@@ -444,7 +464,7 @@ fn may_leave_service(g: &Graph, parent: &HashMap<u32, u32>, d: u32) -> bool {
     let mut cur = d;
     let mut seen = false;
     for _ in 0..64 {
-        let i = g.info((cur & !IN_GAP) >> 1);
+        let i = g.info((cur & !(IN_GAP | TURNED)) >> 1);
         if i.class != class::SERVICE {
             return !seen;
         }
@@ -558,6 +578,11 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         }
     };
 
+    // The node a snapped point lies at (see `Snap::at_end`), and whether the destination lies beyond the end of a
+    // dead end there: no side can be told then.
+    let end_node = |s: &Snap| s.at_end.then(|| if s.frac < 0.5 { g.edge_from(s.edge) } else { g.edge_to(s.edge) });
+    let beyond_dead_end = |s: &Snap| end_node(s).is_some_and(|n| g.out(n).len() <= 1);
+
     let targets = |want: Side, own_only: bool| -> Vec<Target> {
         let mut v = Vec::new();
         for (i, s) in tsnaps.iter().enumerate() {
@@ -569,17 +594,20 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 if g.d_speed_kmh(d) == 0 {
                     continue;
                 }
+                // beyond the node the edge leaves, the point lies behind the car: not reached by turning round there
+                let no_uturn = want != Side::Any && end_node(s) == Some(g.d_tail(d));
                 // on a farm track the car is already at the farm: no side demand there (else it may drive the whole
                 // track round to arrive from its far end)
                 let ok = want == Side::Any
                     || g.info(s.edge).track
+                    || beyond_dead_end(s)
                     || s.side_when_driving(dir).map_or(true, |side| side == want);
                 if !ok {
                     continue;
                 }
                 let along = if dir == 0 { s.frac } else { 1.0 - s.frac };
                 // walking a little further from the road costs about 2 s per metre
-                v.push(Target { dedge: d, snap: i, cost: along * cost_of(d) + (s.dist - nearest) * 2.0 });
+                v.push(Target { dedge: d, snap: i, cost: along * cost_of(d) + (s.dist - nearest) * 2.0, no_uturn });
             }
         }
         v
@@ -601,6 +629,11 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         for (i, t) in tg.iter().enumerate() {
             target_of.entry(t.dedge).or_default().push(i);
         }
+        // the state for entering `b` from `a`: a U-turn into a `no_uturn` target is kept apart (`TURNED`)
+        let turned = |a: u32, b: u32| {
+            let no_uturn = target_of.get(&b).is_some_and(|ts| ts.iter().any(|&i| tg[i].no_uturn));
+            if b == a ^ 1 && no_uturn { TURNED } else { 0 }
+        };
 
         let ms = |s: f64| (s * 1000.0).round() as i64;
         let h = |node: u32| ms(dist(g.node(node), to) / VMAX);
@@ -644,7 +677,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 if let Some(tc) = turn_cost(g, d, b, opts, &fix) {
                     let gb = ms(heading_pen + along_left * time + turn_w(tc, d, b));
                     let (_, in_gap) = gap_step(g, None, d, b);
-                    let sb = if in_gap.is_some() { b | IN_GAP } else { b };
+                    let sb = (if in_gap.is_some() { b | IN_GAP } else { b }) | turned(d, b);
                     if gb < *gbest.get(&sb).unwrap_or(&i64::MAX) {
                         gbest.insert(sb, gb);
                         if let Some(x) = in_gap {
@@ -665,9 +698,9 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
             if gc > *gbest.get(&st).unwrap_or(&i64::MAX) {
                 continue;
             }
-            let d = st & !IN_GAP;
+            let d = st & !(IN_GAP | TURNED);
             if let Some(ts) = target_of.get(&d) {
-                for &ti in ts {
+                for &ti in ts.iter().filter(|&&ti| st & TURNED == 0 || !tg[ti].no_uturn) {
                     let c = gc + ms(tg[ti].cost);
                     if best.map_or(true, |b| c < b.0) {
                         best = Some((c, ti, st, false));
@@ -698,7 +731,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 };
                 if let Some(tc) = turn_cost(g, d, b, opts, &fix) {
                     let gb = base + ms(turn_w(tc, d, b) + gap);
-                    let sb = if in_gap.is_some() { b | IN_GAP } else { b };
+                    let sb = (if in_gap.is_some() { b | IN_GAP } else { b }) | turned(d, b);
                     if gb < *gbest.get(&sb).unwrap_or(&i64::MAX) {
                         gbest.insert(sb, gb);
                         if let Some(x) = in_gap {
@@ -743,7 +776,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
     };
 
     let (cost, ti, last_state, single) = best;
-    let last = last_state & !IN_GAP;
+    let last = last_state & !(IN_GAP | TURNED);
     let mut dedges = vec![last];
     if !single {
         let mut cur = last_state;
@@ -753,7 +786,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
                 dedges.push(start.edge * 2 + (!p & 1));
                 break;
             }
-            dedges.push(p & !IN_GAP);
+            dedges.push(p & !(IN_GAP | TURNED));
             cur = p;
         }
         dedges.reverse();
@@ -761,7 +794,7 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
     let delay_s = dedges.windows(2).filter_map(|w| turn_cost(g, w[0], w[1], opts, &fix)).map(|c| c.1).sum();
     let t = &tg[ti];
     let end = tsnaps[t.snap].clone();
-    let arrive_side = end.side_when_driving(last & 1);
+    let arrive_side = if beyond_dead_end(&end) { None } else { end.side_when_driving(last & 1) };
     // a track may end on the other side (no side demand there): report it as not satisfied
     let side_satisfied = opts.side == Side::Any || (want == opts.side && arrive_side.map_or(true, |s| s == opts.side));
     let start_turnaround = facing_away(dedges[0] & 1);
@@ -770,7 +803,26 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
 
 #[cfg(test)]
 mod tests {
-    use super::street_key;
+    use super::{snap_to, street_key};
+    use crate::geo::P;
+
+    #[test]
+    fn snap_beyond_an_end_is_marked() {
+        // an edge heading north, ~111 m long (1e-6 degrees of latitude is ~0.11 m)
+        let pts = [P::new(48.0, 11.0), P::new(48.0005, 11.0), P::new(48.001, 11.0)];
+        // beside the middle: not at an end
+        let s = snap_to(7, &pts, P::new(48.0005, 11.0002));
+        assert!(!s.at_end && s.seg == 0);
+        // beyond the last node, 20 m east and 30 m further north: projected onto the end
+        let s = snap_to(7, &pts, P::new(48.00127, 11.00027));
+        assert!(s.at_end && s.frac == 1.0);
+        // beside the first node, projected 0.2 m into the edge (pair 265 of the batch: frac 0.9999)
+        let s = snap_to(7, &pts, P::new(48.0000018, 10.9997));
+        assert!(s.at_end && s.frac > 0.0);
+        // 1 m into the edge is on it
+        let s = snap_to(7, &pts, P::new(48.000009, 10.9997));
+        assert!(!s.at_end);
+    }
 
     #[test]
     fn street_names_compare_loosely() {

@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The example in "Korrekturen" no longer ends with a stray `\"`.
 - Routes avoid turns that the lane arrows on the map do not allow (e.g. at Gabelsbergerstraße / Oskar-von-Miller-Ring
   in Munich), so the lane advice there now names the right lanes.
+- Routes no longer end with "Bitte wenden" right at the destination when the address lies beyond the end of a
+  street; at the end of a dead end the arrival names no side.
 
 ## [0.9] - 2026-12-15
 
