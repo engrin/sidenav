@@ -11,8 +11,9 @@ on:
   workflow_dispatch:
   schedule:
     # daily: Geofabrik publishes each extract once a day (Oberbayern 2026-12-15 at 03:12 UTC, data up to 21:21 the day
-    # before); the check job builds only regions whose extract is newer than the published catalog
-    - cron: "23 5 * * *"
+    # before); the check job builds only regions whose extract is newer than the published catalog. Three tries a day:
+    # GitHub may start scheduled runs hours late, and Geofabrik sometimes refuses GitHub's runners for a while.
+    - cron: "23 5,11,17 * * *"
 
 permissions:
   contents: write
