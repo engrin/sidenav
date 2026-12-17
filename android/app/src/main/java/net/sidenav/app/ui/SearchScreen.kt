@@ -92,7 +92,7 @@ fun SearchScreen(
                 var look by remember { mutableStateOf(false) }
                 TextButton(onClick = { menu = true }) { Text("Menü ▾", fontSize = 15.sp, color = C.muted) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    listOf("maps" to "Karten", "corrections" to "Korrekturen", "voice" to "Sprachausgabe", "licences" to "Lizenzen").forEach { (id, label) ->
+                    listOf("maps" to "Karten", "corrections" to "Korrekturen", "traffic" to "Verkehr", "voice" to "Sprachausgabe", "licences" to "Lizenzen").forEach { (id, label) ->
                         DropdownMenuItem(text = { Text(label, fontSize = 17.sp) }, onClick = { menu = false; onOpen(id) })
                     }
                     DropdownMenuItem(text = { Text("Kartenansicht: ${mapMode.label}", fontSize = 17.sp) }, onClick = { menu = false; look = true })

@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Live traffic, best effort: with "Verkehrsmeldungen (online)" switched on (under "Korrekturen", on by default) the
+- Live traffic, best effort: with "Verkehrsmeldungen (online)" switched on (menu "Verkehr", on by default; the screen
+  shows the time of the data and how many reports are in use) the
   app fetches jams and closures on the region's motorways from the Autobahn GmbH des Bundes when a route is computed
-  and every 5 minutes while driving. Routes avoid closed carriageways and ramps and count the reported delay of jams;
+  and every 5 minutes while driving. Routes avoid closed carriageways and ramps and count the reported delay of jams,
+  spread along the jam, so a route that joins it half-way counts the rest;
   the route overview shows the delay included ("inkl. 15 Min Stau") and the time of the data, and jams on the route
   are drawn red on the map. A new jam or closure ahead on the route gives a new route. Without internet the app
   routes as before. The data comes without a published licence and "ohne Gewähr" (see "Lizenzen").
