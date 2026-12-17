@@ -81,6 +81,9 @@ pub struct Options {
     pub signals_s: f64,
     /// The user's own corrections to the map (see [`crate::corrections`]).
     pub corrections: Vec<Correction>,
+    /// Live traffic, as corrections (`avoid` for closures, `delay` for jams); applied like [`Options::corrections`],
+    /// its delays reported separately as [`Path::traffic_s`].
+    pub traffic: Vec<Correction>,
 }
 
 impl Default for Options {
@@ -97,6 +100,7 @@ impl Default for Options {
             give_way_s: 3.0,
             signals_s: 12.0,
             corrections: Vec::new(),
+            traffic: Vec::new(),
         }
     }
 }
@@ -203,6 +207,8 @@ pub struct Path {
     /// Seconds spent in turns and at stop signs, give-way signs and lights (part of the travel time, unlike the
     /// U-turn penalty, which only steers the search).
     pub delay_s: f64,
+    /// The part of `delay_s` that comes from live traffic ([`Options::traffic`]).
+    pub traffic_s: f64,
     /// The side the destination is actually on when arriving.
     pub arrive_side: Option<Side>,
     /// False when the requested side could not be reached (e.g. one-way street) and any side was used instead.
@@ -507,7 +513,12 @@ fn may_reach(g: &Graph, goal: &[u32], start_edge: u32, opts: &Options, fix: &Res
 }
 
 pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteError> {
-    let fix = corrections::resolve(g, &opts.corrections);
+    let mut fix = corrections::resolve(g, &opts.corrections);
+    let traffic = corrections::resolve(g, &opts.traffic);
+    fix.avoid.extend(&traffic.avoid);
+    for (&d, &s) in &traffic.delay_s {
+        *fix.delay_s.entry(d).or_default() += s;
+    }
     // search cost of driving directed edge `d`, and of a turn (in distance mode only U-turns keep their penalty)
     // tracks count three times their travel time: the last resort to a farm, never a way round to the side of a
     // public street. In distance mode too, so a track weighs as much against a road at `DIST_SPEED` as it does in
@@ -792,13 +803,15 @@ pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteErr
         dedges.reverse();
     }
     let delay_s = dedges.windows(2).filter_map(|w| turn_cost(g, w[0], w[1], opts, &fix)).map(|c| c.1).sum();
+    // a delay counts when the route leaves its edge through the end junction (as in `turn_cost`)
+    let traffic_s = dedges[..dedges.len() - 1].iter().filter_map(|d| traffic.delay_s.get(d)).fold(0.0, |a, s| a + s);
     let t = &tg[ti];
     let end = tsnaps[t.snap].clone();
     let arrive_side = if beyond_dead_end(&end) { None } else { end.side_when_driving(last & 1) };
     // a track may end on the other side (no side demand there): report it as not satisfied
     let side_satisfied = opts.side == Side::Any || (want == opts.side && arrive_side.map_or(true, |s| s == opts.side));
     let start_turnaround = facing_away(dedges[0] & 1);
-    Ok(Path { dedges, start, end, cost_s: cost as f64 / 1000.0, delay_s, arrive_side, side_satisfied, target_street_found, start_turnaround })
+    Ok(Path { dedges, start, end, cost_s: cost as f64 / 1000.0, delay_s, traffic_s, arrive_side, side_satisfied, target_street_found, start_turnaround })
 }
 
 #[cfg(test)]
