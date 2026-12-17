@@ -44,6 +44,15 @@ class TrafficTest {
     }
 
     @Test
+    fun jamsAreDrawnOnlyWithTheirTime() {
+        val jam = event("jam", 48.00005, 11.01, 11.02)
+        val closure = event("closure", 48.00005, 11.02, 11.03, jam = false)
+        assertEquals(listOf(jam.line), Traffic.jamsShown(listOf(jam, closure), route, 300.0))
+        // the route only touches the jam: no time worth showing, so no red line either
+        assertTrue(Traffic.jamsShown(listOf(jam), route, 20.0).isEmpty())
+    }
+
+    @Test
     fun aNewJamOnTheRouteTriggersAReroute() {
         val old = event("old", 48.0, 11.01, 11.02)
         val fresh = event("new", 48.0, 11.03, 11.04)
