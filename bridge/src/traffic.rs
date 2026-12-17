@@ -5,8 +5,9 @@
 //! like the user's own, but to motorways and trunk roads and their ramps only (`corrections::resolve_traffic`):
 //! - a closure (closure service `CLOSURE` / `CLOSURE_ENTRY_EXIT`, or any record with `isBlocked`): `avoid` points
 //!   along its line, each with the line's local heading, so the other carriageway stays open;
-//! - a jam (a warning with `delayTimeValue` minutes): one `delay` at the first point of its line that lies on a road,
-//!   in the direction of travel (the line runs with the traffic).
+//! - a jam (a warning with `delayTimeValue` minutes): its delay spread along its line, in the direction of travel
+//!   (the line runs with the traffic): each point of the line every [`STEP_M`] that lies on a road gets the delay
+//!   times its share of the line's length, so a route that joins the jam half-way pays the rest of it.
 //!
 //! Roadworks, weight limits, future records and warnings without a delay are ignored.
 
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 use sidenav_router::corrections::{self, Correction, Kind};
 use sidenav_router::geo::{bearing, dist, P};
 use sidenav_router::Graph;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Distance between the avoid points of a closure, metres.
 const STEP_M: f64 = 100.0;
@@ -179,12 +180,9 @@ pub fn read(g: &Graph, answers: &str) -> Result<Overlay, String> {
                         any
                     }
                     EventKind::Jam => {
-                        // the first point on a road: where the jam begins, or where it enters the region
-                        let first = pts.iter().map(|&(p, h)| fix(Kind::Delay, p, h, Some(delay_s))).find(|c| {
-                            corrections::resolve_traffic(g, std::slice::from_ref(c)).unmatched.is_empty()
-                        });
-                        let any = first.is_some();
-                        o.corrections.extend(first);
+                        let used = spread(g, &pts, delay_s);
+                        let any = !used.is_empty();
+                        o.corrections.extend(used);
                         any
                     }
                 };
@@ -204,6 +202,29 @@ pub fn read(g: &Graph, answers: &str) -> Result<Overlay, String> {
         }
     }
     Ok(o)
+}
+
+/// A jam's delay spread over the points along its line ([`samples`]): each point stands for the line around it, half
+/// a step on both sides (half that at the ends), and gets that share of `delay_s`. Points that lie on no road (outside
+/// the region) are dropped with their share. Points on the same directed edge add up into one delay on it, placed at
+/// the first of them, so every share counts once and the delays on the line add up to `delay_s` at most.
+fn spread(g: &Graph, pts: &[(P, f64)], delay_s: f64) -> Vec<Correction> {
+    let n = (pts.len() - 1) as f64;
+    let mut order: Vec<u32> = Vec::new();
+    let mut on: HashMap<u32, Correction> = HashMap::new();
+    for (k, &(p, h)) in pts.iter().enumerate() {
+        let share = if k == 0 || k == pts.len() - 1 { 0.5 / n } else { 1.0 / n };
+        let c = fix(Kind::Delay, p, h, Some(delay_s * share));
+        let Some(&d) = corrections::resolve_traffic(g, std::slice::from_ref(&c)).delay_s.keys().next() else { continue };
+        match on.get_mut(&d) {
+            Some(first) => *first.seconds.as_mut().unwrap() += delay_s * share,
+            None => {
+                order.push(d);
+                on.insert(d, c);
+            }
+        }
+    }
+    order.iter().map(|d| on.remove(d).unwrap()).collect()
 }
 
 /// A jam with its delay in seconds, a closure (and whether it closes a ramp only), or nothing to route by.
