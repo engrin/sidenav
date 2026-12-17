@@ -105,7 +105,7 @@ fun RouteScreen(
                 }
             } else {
                 val jams = remember(route, traffic.events) {
-                    route?.let { r -> traffic.events.filter { it.jam && Traffic.onRoute(it, r.geometry) }.map { it.line } }.orEmpty()
+                    route?.let { r -> Traffic.jamsShown(traffic.events, r.geometry, r.trafficS) }.orEmpty()
                 }
                 RouteMap(region, route, dest.point, mapDark, Modifier.fillMaxSize(), jams = jams)
             }
@@ -158,11 +158,11 @@ private fun TrafficLine(t: TrafficUi, trafficS: Double) {
         t.fetchedAt == 0L -> return
         else -> {
             val at = Instant.ofEpochMilli(t.fetchedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-            (if (trafficS >= 30) "inkl. ${Format.duration(trafficS)} Stau" else "Kein Stau auf der Route gemeldet") + " · Stand $at"
+            (if (trafficS >= Traffic.SHOWN_S) "inkl. ${Format.duration(trafficS)} Stau" else "Kein Stau auf der Route gemeldet") + " · Stand $at"
         }
     }
     Column {
-        Text(text, fontSize = 15.sp, color = if (trafficS >= 30 && !t.failed) C.text else C.muted)
+        Text(text, fontSize = 15.sp, color = if (trafficS >= Traffic.SHOWN_S && !t.failed) C.text else C.muted)
         Text(Traffic.CREDIT, fontSize = 12.sp, color = C.dim)
     }
 }

@@ -128,6 +128,16 @@ object Traffic {
         }
     }
 
+    /** Below this many seconds of jams on a route the overview shows no jam, neither as text nor on the map. */
+    const val SHOWN_S = 30.0
+
+    /**
+     * The lines of the jams to draw on the overview of [route]: those on it, but only when its jam time [trafficS]
+     * is shown as well ("inkl. … Stau"), so the map and the text agree.
+     */
+    fun jamsShown(events: List<TrafficEvent>, route: List<LatLon>, trafficS: Double): List<List<LatLon>> =
+        if (trafficS < SHOWN_S) emptyList() else events.filter { it.jam && onRoute(it, route) }.map { it.line }
+
     /** A jam or closure on the rest of the route that [before] did not have: time for a new route. */
     fun newOnRoute(before: List<TrafficEvent>, now: List<TrafficEvent>, route: List<LatLon>, fromM: Double): Boolean {
         val old = before.map { it.id }.toSet()
