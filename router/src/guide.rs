@@ -124,6 +124,8 @@ pub struct Route {
     /// Posted speed limits along the route, `[from_m, kmh]`: the limit from `from_m` metres on until the next entry.
     /// 0 = not mapped, 255 ([`crate::format::LIMIT_NONE`]) = no limit. Starts at 0; neighbours differ.
     pub limits: Vec<(f64, u8)>,
+    /// Seconds of `duration_s` lost in live traffic (jams on the route, [`crate::Options::traffic`]).
+    pub traffic_s: f64,
 }
 
 /// Two decisions closer than this are one manoeuvre for the driver (crossing the gap of a dual carriageway).
@@ -519,6 +521,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         side_satisfied: path.side_satisfied,
         target_street_found: path.target_street_found,
         limits: limits(g, &path.dedges, &lens),
+        traffic_s: path.traffic_s,
     }
 }
 
