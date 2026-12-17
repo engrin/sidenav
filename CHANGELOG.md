@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11] - 2026-12-17
+
 ### Added
 
 - Live traffic, best effort: with "Verkehrsmeldungen (online)" switched on (menu "Verkehr", on by default; the screen
@@ -189,7 +191,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.10...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.11...HEAD
+[0.11]: https://github.com/engrin/sidenav/compare/v0.10...v0.11
 [0.10]: https://github.com/engrin/sidenav/compare/v0.9...v0.10
 [0.9]: https://github.com/engrin/sidenav/compare/v0.8...v0.9
 [0.8]: https://github.com/engrin/sidenav/compare/v0.7...v0.8
