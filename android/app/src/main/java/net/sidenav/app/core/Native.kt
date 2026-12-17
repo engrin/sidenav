@@ -20,5 +20,11 @@ internal object Native {
     /** A corrections file checked against the region (see `Engine::check_corrections` in the bridge). */
     @JvmStatic external fun checkCorrections(handle: Long, text: String): String
 
+    /** The region's motorways as a JSON array (`Engine::motorways`). */
+    @JvmStatic external fun motorways(handle: Long): String
+
+    /** Replaces the live traffic used for routes (`Engine::set_traffic`). */
+    @JvmStatic external fun setTraffic(handle: Long, answers: String): String
+
     @JvmStatic external fun close(handle: Long)
 }

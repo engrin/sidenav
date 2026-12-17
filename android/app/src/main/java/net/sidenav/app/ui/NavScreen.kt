@@ -53,6 +53,8 @@ import net.sidenav.app.core.Lane
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.Side
 import net.sidenav.app.core.Step
+import net.sidenav.app.core.Traffic
+import net.sidenav.app.core.TrafficEvent
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
@@ -67,6 +69,7 @@ fun NavScreen(
     n: NavUi,
     region: Region,
     mapDark: Boolean,
+    traffic: List<TrafficEvent>,
     voiceOn: Boolean,
     onVoice: (Boolean) -> Unit,
     onSpeedup: () -> Unit,
@@ -86,7 +89,8 @@ fun NavScreen(
     val st = n.state
     val follow = st?.let { Follow(it.snapped, it.bearing, it.speed) }
     Box(Modifier.fillMaxSize()) {
-        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow)
+        val jams = remember(n.route, traffic) { traffic.filter { it.jam && Traffic.onRoute(it, n.route.geometry) }.map { it.line } }
+        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow, jams)
 
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (st == null) {

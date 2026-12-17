@@ -37,12 +37,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import net.sidenav.app.TrafficUi
 import net.sidenav.app.UiState
 import net.sidenav.app.core.Format
 import net.sidenav.app.core.Optimize
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.RouteResult
+import net.sidenav.app.core.Traffic
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** Routenübersicht: the route on the map, fastest or shortest, the arrival side, the steps. */
 @Composable
@@ -50,6 +55,7 @@ fun RouteScreen(
     s: UiState,
     region: Region,
     mapDark: Boolean,
+    traffic: TrafficUi,
     onOptimize: (Optimize) -> Unit,
     onStart: (simulate: Boolean) -> Unit,
     /** Stars the destination under this name (or renames it), with the side of this route. */
@@ -98,7 +104,10 @@ fun RouteScreen(
                     }
                 }
             } else {
-                RouteMap(region, route, dest.point, mapDark, Modifier.fillMaxSize())
+                val jams = remember(route, traffic.events) {
+                    route?.let { r -> traffic.events.filter { it.jam && Traffic.onRoute(it, r.geometry) }.map { it.line } }.orEmpty()
+                }
+                RouteMap(region, route, dest.point, mapDark, Modifier.fillMaxSize(), jams = jams)
             }
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -120,6 +129,7 @@ fun RouteScreen(
                     if (r.targetStreetFound == false) {
                         Text("${dest.targetStreet} wurde nicht gefunden; die Route endet an der nächsten Straße.", fontSize = 14.sp, color = C.muted)
                     }
+                    if (traffic.enabled) TrafficLine(traffic, r.trafficS)
                     TextButton(onClick = { showSteps = !showSteps }) {
                         Text(if (showSteps) "Karte anzeigen" else "${r.steps.size} Schritte anzeigen", fontSize = 16.sp)
                     }
@@ -137,6 +147,23 @@ fun RouteScreen(
                 TextButton(onClick = { onStart(true) }, enabled = ok) { Text("Simulieren", fontSize = 16.sp) }
             }
         }
+    }
+}
+
+/** The traffic in the route's time and how old the data is, with the source; or that there is none. */
+@Composable
+private fun TrafficLine(t: TrafficUi, trafficS: Double) {
+    val text = when {
+        t.failed -> "Verkehrsmeldungen nicht abrufbar (offline?) – Route ohne Verkehrslage"
+        t.fetchedAt == 0L -> return
+        else -> {
+            val at = Instant.ofEpochMilli(t.fetchedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+            (if (trafficS >= 30) "inkl. ${Format.duration(trafficS)} Stau" else "Kein Stau auf der Route gemeldet") + " · Stand $at"
+        }
+    }
+    Column {
+        Text(text, fontSize = 15.sp, color = if (trafficS >= 30 && !t.failed) C.text else C.muted)
+        Text(Traffic.CREDIT, fontSize = 12.sp, color = C.dim)
     }
 }
 

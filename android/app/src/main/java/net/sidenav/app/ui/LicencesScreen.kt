@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.sidenav.app.core.Traffic
 
 /** Lizenzen: SideNav's own licence (AGPL-3.0-only), the map data credit, and every bundled library with its licence. */
 @Composable
@@ -52,6 +53,14 @@ fun LicencesScreen(onBack: () -> Unit) {
                 Text(
                     "© OpenStreetMap-Mitwirkende, verfügbar unter der Open Database License (ODbL), " +
                         "openstreetmap.org/copyright. Die Regionsdateien sind abgeleitete Datenbanken unter der ODbL.",
+                    Modifier.padding(vertical = 12.dp),
+                    fontSize = 15.sp,
+                )
+                Text("Verkehrsmeldungen", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${Traffic.CREDIT}. Abgerufen von verkehr.autobahn.de, solange „Verkehrsmeldungen (online)“ " +
+                        "eingeschaltet ist. Für diese Daten ist keine Lizenz veröffentlicht; SideNav zeigt sie nur in " +
+                        "der App an und gibt sie nicht weiter.",
                     Modifier.padding(vertical = 12.dp),
                     fontSize = 15.sp,
                 )

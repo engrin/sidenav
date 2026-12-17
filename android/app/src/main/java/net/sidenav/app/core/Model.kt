@@ -76,6 +76,8 @@ data class Route(
     val targetStreetFound: Boolean?,
     /** Posted speed limits along the route, as change points (see [SpeedLimit]). */
     val limits: List<LimitChange> = emptyList(),
+    /** Seconds of [durationS] lost in jams on the route (live traffic). */
+    val trafficS: Double = 0.0,
 )
 
 sealed interface RouteResult {
@@ -152,6 +154,7 @@ object Json {
                 limits = (0 until limits.length()).map { i ->
                     limits.getJSONArray(i).let { LimitChange(it.getDouble(0), it.getInt(1)) }
                 },
+                trafficS = r.optDouble("traffic_s", 0.0),
             )
         )
     }
