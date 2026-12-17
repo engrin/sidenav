@@ -81,8 +81,9 @@ pub struct Options {
     pub signals_s: f64,
     /// The user's own corrections to the map (see [`crate::corrections`]).
     pub corrections: Vec<Correction>,
-    /// Live traffic, as corrections (`avoid` for closures, `delay` for jams); applied like [`Options::corrections`],
-    /// its delays reported separately as [`Path::traffic_s`].
+    /// Live traffic, as corrections (`avoid` for closures, `delay` for jams); applied like [`Options::corrections`]
+    /// but matched to motorways and trunk roads only ([`corrections::resolve_traffic`]), its delays reported
+    /// separately as [`Path::traffic_s`].
     pub traffic: Vec<Correction>,
 }
 
@@ -514,7 +515,7 @@ fn may_reach(g: &Graph, goal: &[u32], start_edge: u32, opts: &Options, fix: &Res
 
 pub fn route(g: &Graph, from: P, to: P, opts: &Options) -> Result<Path, RouteError> {
     let mut fix = corrections::resolve(g, &opts.corrections);
-    let traffic = corrections::resolve(g, &opts.traffic);
+    let traffic = corrections::resolve_traffic(g, &opts.traffic);
     fix.avoid.extend(&traffic.avoid);
     for (&d, &s) in &traffic.delay_s {
         *fix.delay_s.entry(d).or_default() += s;

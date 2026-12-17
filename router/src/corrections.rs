@@ -17,7 +17,7 @@
 //! - `delay`: `seconds` extra time when passing through the segment's end junction.
 //! - `avoid`: never drive the segment (in the `heading` direction, or both directions without one).
 
-use crate::format::{Control, Graph};
+use crate::format::{class, Control, EdgeInfo, Graph};
 use crate::geo::{bearing, turn_angle, P};
 use crate::route::snap;
 use serde::Deserialize;
@@ -81,9 +81,19 @@ pub struct Resolved {
 
 /// Matches corrections to the graph by position and direction of travel.
 pub fn resolve(g: &Graph, list: &[Correction]) -> Resolved {
+    resolve_on(g, list, |_| true)
+}
+
+/// Like [`resolve`], for live traffic: matched to motorways and trunk roads and their ramps only, so a jam's line
+/// never lands on a smaller road beside the motorway.
+pub fn resolve_traffic(g: &Graph, list: &[Correction]) -> Resolved {
+    resolve_on(g, list, |i| i.class <= class::TRUNK)
+}
+
+fn resolve_on(g: &Graph, list: &[Correction], road: impl Fn(&EdgeInfo) -> bool) -> Resolved {
     let mut r = Resolved::default();
     for (i, c) in list.iter().enumerate() {
-        let dedges = matched(g, c);
+        let dedges = matched(g, c, &road);
         if dedges.is_empty() {
             r.unmatched.push(i);
         }
@@ -101,9 +111,10 @@ pub fn resolve(g: &Graph, list: &[Correction]) -> Resolved {
     r
 }
 
-/// The directed edges a correction applies to.
-fn matched(g: &Graph, c: &Correction) -> Vec<u32> {
-    let snaps = snap(g, P::new(c.at[0], c.at[1]), MATCH_RADIUS_M);
+/// The directed edges a correction applies to, on roads that `road` accepts.
+fn matched(g: &Graph, c: &Correction, road: &impl Fn(&EdgeInfo) -> bool) -> Vec<u32> {
+    let mut snaps = snap(g, P::new(c.at[0], c.at[1]), MATCH_RADIUS_M);
+    snaps.retain(|s| road(&g.info(s.edge)));
     if let Some(h) = c.heading {
         // the nearest road that runs in the given direction
         for s in &snaps {

@@ -2,7 +2,7 @@
 //! The service has no published licence and no support: best effort, online only, "ohne Gewähr".
 //!
 //! Records become routing corrections (`sidenav_router::corrections`), matched by position and direction of travel
-//! like the user's own:
+//! like the user's own, but to motorways and trunk roads and their ramps only (`corrections::resolve_traffic`):
 //! - a closure (closure service `CLOSURE` / `CLOSURE_ENTRY_EXIT`, or any record with `isBlocked`): `avoid` points
 //!   along its line, each with the line's local heading, so the other carriageway stays open;
 //! - a jam (a warning with `delayTimeValue` minutes): one `delay` at the first point of its line that lies on a road,
@@ -170,7 +170,7 @@ pub fn read(g: &Graph, answers: &str) -> Result<Overlay, String> {
                             .into_iter()
                             .map(|(p, h)| fix(Kind::Avoid, p, h, None))
                             .filter(|c| {
-                                let r = corrections::resolve(g, std::slice::from_ref(c));
+                                let r = corrections::resolve_traffic(g, std::slice::from_ref(c));
                                 r.avoid.iter().any(|&d| !ramp || g.info(d >> 1).link)
                             })
                             .collect();
@@ -181,7 +181,7 @@ pub fn read(g: &Graph, answers: &str) -> Result<Overlay, String> {
                     EventKind::Jam => {
                         // the first point on a road: where the jam begins, or where it enters the region
                         let first = pts.iter().map(|&(p, h)| fix(Kind::Delay, p, h, Some(delay_s))).find(|c| {
-                            corrections::resolve(g, std::slice::from_ref(c)).unmatched.is_empty()
+                            corrections::resolve_traffic(g, std::slice::from_ref(c)).unmatched.is_empty()
                         });
                         let any = first.is_some();
                         o.corrections.extend(first);
