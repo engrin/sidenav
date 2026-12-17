@@ -163,6 +163,9 @@ AGPL for SideNav.
 Third-party parts keep their own licences:
 
 - Map and routing data: © OpenStreetMap contributors, ODbL. Data files built from OSM are derived databases under the ODbL.
+- Live traffic ("Verkehrsmeldungen (online)"): fetched from the Autobahn GmbH des Bundes (`verkehr.autobahn.de`),
+  which publishes no licence for it; shown "ohne Gewähr", not stored or passed on. The test fixtures in
+  `bridge/tests/autobahn/` are made up in its format; they hold none of its data.
 - tachyon: MIT.
 - Rust crates used by router, search and bridge: MIT, Apache-2.0, BSD, Zlib or Unicode-3.0 (permissive).
 - Android app: AndroidX / Jetpack Compose (Apache-2.0), MapLibre Native (BSD-2-Clause). The app lists them under
