@@ -95,9 +95,32 @@ fn a_jam_adds_its_delay_to_the_travel_time() {
     assert_eq!(s["events"][0]["delay_s"], 120.0);
     let n1 = route(&e, south, north);
     assert_eq!(n1.0, n0.0, "same route");
-    assert_eq!(n1.2, 120.0);
+    assert!((n1.2 - 120.0).abs() < 1e-6, "{n1:?}");
     assert!((n1.1 - n0.1 - 120.0).abs() < 1e-6, "{n0:?} → {n1:?}");
     assert_eq!(route(&e, north, south), s0, "the other direction has no jam");
+}
+
+#[test]
+fn a_jam_costs_the_part_of_it_driven() {
+    let Some(e) = engine() else { return };
+    // the westbound A99 jam (6.6 km) with a delay small enough to stay on the A99; an entry ramp joins it 2.85 km
+    // after its start
+    let mut a = fixture("A99_warning.json");
+    a["warning"] = json!([a["warning"][0].clone()]);
+    a["warning"][0]["delayTimeValue"] = json!("3");
+    let (east, west, ramp) = ([48.2330, 11.6050], [48.1950, 11.4500], [48.2274, 11.5416]);
+    let (full0, part0) = (route(&e, east, west), route(&e, ramp, west));
+    let s = set(&e, json!([a]));
+    assert_eq!(s["events"][0]["kind"], "jam", "{s}");
+    let (full1, part1) = (route(&e, east, west), route(&e, ramp, west));
+    // through the whole jam: the whole delay
+    assert_eq!(full1.0, full0.0, "same route");
+    assert!((full1.2 - 180.0).abs() < 1.0, "{full1:?}");
+    assert!((full1.1 - full0.1 - full1.2).abs() < 1e-6);
+    // joining at the ramp: the rest, (6630 - 2851) / 6630 of it
+    assert_eq!(part1.0, part0.0, "same route");
+    assert!((part1.2 - 180.0 * 3779.0 / 6630.0).abs() < 10.0, "{part1:?}");
+    set(&e, json!([]));
 }
 
 #[test]
