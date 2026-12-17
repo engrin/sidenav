@@ -36,6 +36,7 @@ import net.sidenav.app.ui.NavScreen
 import net.sidenav.app.ui.RouteScreen
 import net.sidenav.app.ui.SearchScreen
 import net.sidenav.app.ui.SideNavTheme
+import net.sidenav.app.ui.TrafficScreen
 import net.sidenav.app.ui.VoiceScreen
 
 class MainActivity : ComponentActivity() {
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
                         vm.startMapTheme()
                         onStopOrDispose { vm.stopMapTheme() }
                     }
-                    // screens on top of the main flow: "licences", "maps", "corrections" or "voice"
+                    // screens on top of the main flow: "licences", "maps", "corrections", "traffic" or "voice"
                     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
                     // a region was installed or deleted: reopen the data
                     LaunchedEffect(m.changes) { if (m.changes > 0) vm.loadRegion() }
@@ -113,6 +114,10 @@ class MainActivity : ComponentActivity() {
                             VoiceScreen(voice, voiceOn, vm::voiceOn, lanesOn, vm::lanesOn, vm::testVoice, ::installVoice) { overlay = null }
                             return@Surface
                         }
+                        "traffic" -> {
+                            TrafficScreen(traffic, vm::trafficOn) { overlay = null }
+                            return@Surface
+                        }
                         "licences" -> {
                             LicencesScreen { overlay = null }
                             return@Surface
@@ -121,7 +126,7 @@ class MainActivity : ComponentActivity() {
                             CorrectionsScreen(
                                 c, vm::openCorrections, vm::correctionsUrl, vm::loadCorrections, vm::editCorrections,
                                 { vm.addCorrection(s.start?.point ?: s.position) }, vm::saveCorrections,
-                                vm::discardCorrections, vm::enableCorrections, vm::deleteCorrections, traffic, vm::trafficOn,
+                                vm::discardCorrections, vm::enableCorrections, vm::deleteCorrections,
                             ) { overlay = null }
                             return@Surface
                         }

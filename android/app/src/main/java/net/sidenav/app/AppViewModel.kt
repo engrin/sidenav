@@ -43,6 +43,7 @@ import net.sidenav.app.core.RouteResult
 import net.sidenav.app.core.Saved
 import net.sidenav.app.core.Side
 import net.sidenav.app.core.SpeedLimit
+import net.sidenav.app.core.LocalTraffic
 import net.sidenav.app.core.Traffic
 import net.sidenav.app.core.TrafficEvent
 import java.io.File
@@ -419,7 +420,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val t = _traffic.value
         if (!t.enabled || (t.fetchedAt > 0 && System.currentTimeMillis() - t.fetchedAt < maxAgeMs)) return
         val list = roads ?: withContext(Dispatchers.Default) { runCatching { e.motorways() }.getOrNull() }?.also { roads = it } ?: return
-        val answers = if (list.isEmpty()) null else Traffic.fetch(list, "SideNav/${BuildConfig.VERSION_NAME}")
+        val answers = withContext(Dispatchers.IO) { LocalTraffic.answers(dataDir(getApplication())) }
+            ?: if (list.isEmpty()) null else Traffic.fetch(list, "SideNav/${BuildConfig.VERSION_NAME}")
         val now = System.currentTimeMillis()
         val info = withContext(Dispatchers.Default) { runCatching { e.setTraffic(answers ?: "[]") }.getOrNull() }
         if (!_traffic.value.enabled) { // switched off meanwhile
