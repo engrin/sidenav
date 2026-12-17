@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import net.sidenav.app.core.LatLon
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.Route
+import net.sidenav.app.core.Traffic
 import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.MapLibre
@@ -68,7 +69,16 @@ data class Follow(val at: LatLon, val bearing: Double, val speed: Double)
  * shows the whole route.
  */
 @Composable
-fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifier: Modifier = Modifier, follow: Follow? = null) {
+fun RouteMap(
+    region: Region,
+    route: Route?,
+    dest: LatLon,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    follow: Follow? = null,
+    /** Jams on the route (live traffic), drawn red over it. */
+    jams: List<List<LatLon>> = emptyList(),
+) {
     val context = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(context)
@@ -113,6 +123,7 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifie
             poiIcons(context.resources.displayMetrics.density).forEach { (id, b) -> builder.withImage(id, b) }
             map.setStyle(builder) { st ->
                 st.addSource(GeoJsonSource(ROUTE, EMPTY))
+                st.addSource(GeoJsonSource(JAMS, EMPTY))
                 st.addSource(GeoJsonSource(DEST, EMPTY))
                 // the route under the labels (street names stay readable on it), the destination and the car on top
                 val below = MapStyle.FIRST_LABEL.takeIf { st.getLayer(it) != null }
@@ -121,6 +132,8 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifie
                         lineColor("#0b0e13"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)),
                     LineLayer("route-line", ROUTE).withProperties(
                         lineColor("#3da5ff"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)),
+                    LineLayer("jam-line", JAMS).withProperties(
+                        lineColor("#ff3b30"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)),
                 )) if (below != null) st.addLayerBelow(layer, below) else st.addLayer(layer)
                 st.addLayer(CircleLayer("dest-point", DEST).withProperties(
                     circleColor("#ffb020"), circleRadius(8f), circleStrokeColor("#0b0e13"), circleStrokeWidth(3f)))
@@ -148,6 +161,10 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifie
         }
     }
 
+    LaunchedEffect(style, jams) {
+        style?.getSourceAs<GeoJsonSource>(JAMS)?.setGeoJson(if (jams.isEmpty()) EMPTY else linesJson(jams))
+    }
+
     LaunchedEffect(style, follow) {
         val st = style ?: return@LaunchedEffect
         val f = follow ?: return@LaunchedEffect
@@ -167,9 +184,9 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifie
 
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
-        // ODbL: the attribution stays visible on every map
+        // ODbL: the attribution stays visible on every map; the traffic source while jams are shown
         Text(
-            "© OpenStreetMap",
+            if (jams.isEmpty()) "© OpenStreetMap" else "© OpenStreetMap\n${Traffic.CREDIT}",
             Modifier.align(Alignment.BottomEnd).background(C.bg.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
             fontSize = 11.sp,
             color = C.muted,
@@ -179,6 +196,7 @@ fun RouteMap(region: Region, route: Route?, dest: LatLon, dark: Boolean, modifie
 
 private const val ROUTE = "route"
 private const val DEST = "dest"
+private const val JAMS = "jams"
 private const val ME = "me"
 
 /** The car: a white arrow with a blue edge, pointing up (the symbol layer turns it to the direction of travel). */
@@ -259,6 +277,13 @@ private fun lineJson(pts: List<LatLon>): String {
     pts.forEach { coords.put(JSONArray().put(it.lon).put(it.lat)) }
     return JSONObject().put("type", "Feature").put("properties", JSONObject())
         .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)).toString()
+}
+
+private fun linesJson(lines: List<List<LatLon>>): String {
+    val coords = JSONArray()
+    lines.forEach { l -> coords.put(JSONArray().apply { l.forEach { put(JSONArray().put(it.lon).put(it.lat)) } }) }
+    return JSONObject().put("type", "Feature").put("properties", JSONObject())
+        .put("geometry", JSONObject().put("type", "MultiLineString").put("coordinates", coords)).toString()
 }
 
 private fun pointJson(p: LatLon): String =

@@ -43,6 +43,8 @@ import net.sidenav.app.core.RouteResult
 import net.sidenav.app.core.Saved
 import net.sidenav.app.core.Side
 import net.sidenav.app.core.SpeedLimit
+import net.sidenav.app.core.Traffic
+import net.sidenav.app.core.TrafficEvent
 import java.io.File
 
 /** Where the region files live: the app's own folder on shared storage, reachable over USB and `adb push`. */
@@ -96,6 +98,16 @@ data class CorrectionsUi(
     val failed: Boolean = false,
 )
 
+/** Live traffic ("Verkehrsmeldungen (online)"): the switch and the last data, kept in memory only. */
+data class TrafficUi(
+    val enabled: Boolean = true,
+    /** When the data in use was fetched (ms since 1970); 0 = none. */
+    val fetchedAt: Long = 0,
+    val events: List<TrafficEvent> = emptyList(),
+    /** The last fetch brought nothing (offline): routes are computed without traffic. */
+    val failed: Boolean = false,
+)
+
 /** A drive in progress ("Fahrt"): the route being followed and where the driver is on it. */
 data class NavUi(
     val route: Route,
@@ -141,6 +153,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastFixAt = 0L
     private var lastMoveAt = 0L // last fix or coasting step
     private var lastReroute = 0L
+    private var lastFix: Fix? = null
+
+    private val trafficPrefs = app.getSharedPreferences("traffic", Context.MODE_PRIVATE)
+    private val _traffic = MutableStateFlow(TrafficUi(enabled = trafficPrefs.getBoolean("on", true)))
+    val traffic: StateFlow<TrafficUi> = _traffic
+    private var trafficAnswers: String? = null // the answers in use, handed to the engine again when it reopens
+    private var roads: List<String>? = null // the region's motorways
 
     private val theme = MapTheme()
     private val mapPrefs = app.getSharedPreferences("map", Context.MODE_PRIVATE)
@@ -175,7 +194,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val region = Region.find(dir) ?: return@withContext Data.Missing(dir)
                 try {
                     engine?.close()
-                    engine = Engine.open(region, store.enabled)
+                    roads = null
+                    engine = Engine.open(region, store.enabled).also { e ->
+                        trafficAnswers?.takeIf { _traffic.value.enabled }?.let { runCatching { e.setTraffic(it) } }
+                    }
                     Data.Ready(region)
                 } catch (e: Exception) {
                     Data.Failed(e.message ?: e.toString())
@@ -235,6 +257,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val to = s.destination ?: return
         _state.update { it.copy(routing = true) }
         viewModelScope.launch {
+            refreshTraffic(TRAFFIC_FRESH_MS)
             val routes = withContext(Dispatchers.Default) {
                 Optimize.entries.associateWith { o ->
                     e.route(RouteRequest(from, to.point, to.sideFor(s.side), to.targetStreet, o, heading))
@@ -288,6 +311,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val route = (s.routes[s.optimize] as? RouteResult.Ok)?.route ?: return
         val dest = s.destination ?: return
         stopNav()
+        lastFix = null
         navigator = Navigator(route).also { it.sayLanes = _lanesOn.value }
         overSpeed = OverSpeed()
         _nav.value = NavUi(route, dest, s.side, s.optimize, simulating = simulate)
@@ -296,6 +320,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         NavService.start(getApplication(), dest.label.substringBefore(", "))
         navJobs = listOfNotNull(
             viewModelScope.launch { watchGps() },
+            viewModelScope.launch { watchTraffic() },
             if (simulate) viewModelScope.launch { simulate(route) } else null,
         )
     }
@@ -335,6 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (n.simulating != simulated) return
         lastFixAt = System.currentTimeMillis()
         lastMoveAt = lastFixAt
+        lastFix = f
         val (st, say) = nav.update(f)
         if (_voiceOn.value) say.forEach { voice.say(it) }
         val (limit, over) = limit(nav, st)
@@ -348,7 +374,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Off the route: a new one from here, to the same destination and side. */
+    /** Off the route, or a new jam or closure on it: a new one from here, to the same destination and side. */
     private fun reroute(f: Fix) {
         val n = _nav.value ?: return
         val e = engine ?: return
@@ -368,6 +394,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 _nav.update { it?.copy(rerouting = false) }
             }
+        }
+    }
+
+    // ---- live traffic ("Verkehrsmeldungen (online)")
+
+    /** The switch; off, routes are computed without traffic at once. */
+    fun trafficOn(on: Boolean) {
+        trafficPrefs.edit().putBoolean("on", on).apply()
+        _traffic.value = TrafficUi(enabled = on)
+        if (!on) {
+            trafficAnswers = null
+            val e = engine ?: return
+            viewModelScope.launch(Dispatchers.Default) { runCatching { e.setTraffic("[]") } }
+        }
+    }
+
+    /**
+     * Fetches the warnings and closures of the region's motorways unless the data is younger than [maxAgeMs], and
+     * hands them to the engine. When nothing comes (offline), the engine routes without traffic, as before.
+     */
+    private suspend fun refreshTraffic(maxAgeMs: Long) {
+        val e = engine ?: return
+        val t = _traffic.value
+        if (!t.enabled || (t.fetchedAt > 0 && System.currentTimeMillis() - t.fetchedAt < maxAgeMs)) return
+        val list = roads ?: withContext(Dispatchers.Default) { runCatching { e.motorways() }.getOrNull() }?.also { roads = it } ?: return
+        val answers = if (list.isEmpty()) null else Traffic.fetch(list, "SideNav/${BuildConfig.VERSION_NAME}")
+        val now = System.currentTimeMillis()
+        val info = withContext(Dispatchers.Default) { runCatching { e.setTraffic(answers ?: "[]") }.getOrNull() }
+        if (!_traffic.value.enabled) { // switched off meanwhile
+            withContext(Dispatchers.Default) { runCatching { e.setTraffic("[]") } }
+            return
+        }
+        trafficAnswers = answers.takeIf { info != null }
+        _traffic.update {
+            if (answers == null || info == null) it.copy(fetchedAt = 0, events = emptyList(), failed = true)
+            else it.copy(fetchedAt = now, events = info.events, failed = false)
+        }
+    }
+
+    /** While driving: new traffic every 5 minutes; a new jam or closure ahead on the route gives a new route. */
+    private suspend fun watchTraffic() {
+        while (true) {
+            delay(TRAFFIC_EVERY_MS)
+            if (_nav.value == null) return
+            val before = _traffic.value.events
+            refreshTraffic(0)
+            val n = _nav.value ?: return
+            val f = lastFix ?: continue
+            // a played route keeps playing the old line: no new route there
+            if (!n.simulating && Traffic.newOnRoute(before, _traffic.value.events, n.route.geometry, n.state?.along ?: 0.0)) reroute(f)
         }
     }
 
@@ -638,6 +714,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val REROUTE_EVERY_MS = 8_000L
+        /** Traffic younger than this is used as it is for a new route. */
+        const val TRAFFIC_FRESH_MS = 60_000L
+        const val TRAFFIC_EVERY_MS = 5 * 60_000L
         const val GPS_LOST_MS = 6_000L
         /** Fixes come every second: after this without one, estimate the position along the route. */
         const val COAST_AFTER_MS = 2_500L

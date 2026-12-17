@@ -37,6 +37,12 @@ class Engine private constructor(private var handle: Long) : Closeable {
 
     fun checkCorrections(text: String): CorrectionsCheck = Json.correctionsCheck(Native.checkCorrections(live(), text))
 
+    /** The region's motorways ("A8", "A9", …), as the traffic service names them. */
+    fun motorways(): List<String> = Traffic.roads(Native.motorways(live()))
+
+    /** Routes from now on use the jams and closures in [answers] (from [Traffic.fetch]; "[]" for none). */
+    fun setTraffic(answers: String): TrafficInfo? = Traffic.parse(Native.setTraffic(live(), answers))
+
     @Synchronized
     override fun close() {
         if (handle != 0L) Native.close(handle)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.sidenav.app.CorrectionsUi
+import net.sidenav.app.TrafficUi
+import net.sidenav.app.core.Traffic
 import net.sidenav.app.core.CorrectionsCheck
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,6 +71,8 @@ fun CorrectionsScreen(
     onDiscard: () -> Unit,
     onEnable: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    traffic: TrafficUi,
+    onTraffic: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     LaunchedEffect(Unit) { onOpen() }
@@ -120,6 +125,25 @@ fun CorrectionsScreen(
                         Modifier.padding(bottom = 12.dp), fontSize = 14.sp, color = C.muted,
                     )
                 }
+            }
+
+            // live traffic: like the corrections an input to every route, but fetched anew, never stored
+            Column(Modifier.fillMaxWidth().background(C.surface, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Verkehrsmeldungen (online)", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Staus und Sperrungen auf den Autobahnen der Region: abgerufen bei jeder Route und während " +
+                                "der Fahrt alle 5 Minuten. Ohne Internet wird wie bisher geroutet.",
+                            fontSize = 14.sp, color = C.muted,
+                        )
+                    }
+                    SideSwitch(checked = traffic.enabled, onCheckedChange = onTraffic)
+                }
+                Text(
+                    (if (traffic.fetchedAt > 0) "Stand: ${time(traffic.fetchedAt)}. " else "") + Traffic.CREDIT,
+                    Modifier.padding(bottom = 12.dp), fontSize = 14.sp, color = C.muted,
+                )
             }
 
             Section("Aus dem Internet laden") {

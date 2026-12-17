@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                     val voice by vm.voice.status.collectAsStateWithLifecycle()
                     val mapDark by vm.mapDark.collectAsStateWithLifecycle()
                     val mapMode by vm.mapMode.collectAsStateWithLifecycle()
+                    val traffic by vm.traffic.collectAsStateWithLifecycle()
                     LifecycleStartEffect(Unit) {
                         vm.startMapTheme()
                         onStopOrDispose { vm.stopMapTheme() }
@@ -100,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     val d0 = s.data
                     nav?.let { n ->
                         if (n.state?.arrived == true) ArrivalScreen(n, vm::stopNav)
-                        else if (d0 is Data.Ready) NavScreen(n, d0.region, mapDark, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav)
+                        else if (d0 is Data.Ready) NavScreen(n, d0.region, mapDark, traffic.events, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav)
                         return@Surface
                     }
                     when (overlay) {
@@ -120,7 +121,7 @@ class MainActivity : ComponentActivity() {
                             CorrectionsScreen(
                                 c, vm::openCorrections, vm::correctionsUrl, vm::loadCorrections, vm::editCorrections,
                                 { vm.addCorrection(s.start?.point ?: s.position) }, vm::saveCorrections,
-                                vm::discardCorrections, vm::enableCorrections, vm::deleteCorrections,
+                                vm::discardCorrections, vm::enableCorrections, vm::deleteCorrections, traffic, vm::trafficOn,
                             ) { overlay = null }
                             return@Surface
                         }
@@ -141,7 +142,7 @@ class MainActivity : ComponentActivity() {
                                 ) { overlay = it }
                             } else {
                                 RouteScreen(
-                                    s, d.region, mapDark, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) },
+                                    s, d.region, mapDark, traffic, vm::optimize, { sim -> askNotifications(); vm.startNav(sim) },
                                     { name -> s.destination?.let { vm.star(it, s.side, name) } },
                                     { s.destination?.let { vm.unstar(it.point) } }, vm::back,
                                 )
