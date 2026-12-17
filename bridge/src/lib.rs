@@ -1,5 +1,5 @@
 //! SideNav's Android layer. The app talks to router and search through a few JNI calls (open, search, reverse,
-//! route, checkCorrections, close) that exchange JSON strings, so new route options or result fields need no new
+//! route, checkCorrections, motorways, setTraffic, close) that exchange JSON strings, so new route options or result fields need no new
 //! JNI signatures.
 //!
 //! All logic is in [`Engine`], plain Rust that the tests run on the host; the `Java_*` functions only convert
@@ -15,12 +15,17 @@ use sidenav_router::{plan, Graph, Lang, Optimize, Options, Side, P};
 use sidenav_search::{Index, Kind, Place};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::RwLock;
+
+pub mod traffic;
 
 /// One region's routing file and search index, open for the life of the app.
 pub struct Engine {
     graph: Graph,
     index: Index,
     corrections: Vec<Correction>,
+    /// Live traffic as corrections ([`traffic`]), kept until replaced by [`Engine::set_traffic`].
+    traffic: RwLock<Vec<Correction>>,
 }
 
 // The app calls search and route from different threads at once.
@@ -41,7 +46,7 @@ impl Engine {
             }
             None => Vec::new(),
         };
-        Ok(Engine { graph, index, corrections })
+        Ok(Engine { graph, index, corrections, traffic: RwLock::new(Vec::new()) })
     }
 
     /// Checks a corrections file (TOML) against this region before it is saved:
@@ -70,6 +75,30 @@ impl Engine {
             })
             .collect();
         json!({"ok": true, "count": list.len(), "unmatched": unmatched}).to_string()
+    }
+
+    /// The region's motorways as the traffic service names them: a JSON array, `["A8","A9","A99",…]`.
+    pub fn motorways(&self) -> String {
+        json!(traffic::motorways(&self.graph)).to_string()
+    }
+
+    /// Replaces the live traffic used by every route from now on with the jams and closures in `answers` (a JSON
+    /// array of the traffic service's answers; `[]` clears it). Answers
+    /// `{"ok":true,"records":n,"outside":n,"ignored":n,"unmatched":n,"events":[{"id","kind":"jam|closure","title",
+    /// "subtitle","delay_s","line":[[lat,lon],…]}]}` (the events in use), or `{"ok":false,"message":"…"}` and clears it.
+    pub fn set_traffic(&self, answers: &str) -> String {
+        let r = traffic::read(&self.graph, answers);
+        let mut t = self.traffic.write().unwrap_or_else(|e| e.into_inner());
+        match r {
+            Ok(o) => {
+                *t = o.corrections.clone();
+                o.summary().to_string()
+            }
+            Err(m) => {
+                t.clear();
+                json!({"ok": false, "message": m}).to_string()
+            }
+        }
     }
 
     /// Search as the user types: a JSON array of places, nearest to `near` first when given. A postcode alone
@@ -143,6 +172,7 @@ impl Engine {
             target_street: r["target_street"].as_str().map(str::to_string),
             start_heading: r["heading"].as_f64(),
             corrections: self.corrections.clone(),
+            traffic: self.traffic.read().unwrap_or_else(|e| e.into_inner()).clone(),
             ..Options::default()
         };
         match plan(&self.graph, from, to, &opts, Lang::De) {
@@ -290,6 +320,19 @@ pub extern "system" fn Java_net_sidenav_app_core_Native_checkCorrections(
     answer(&mut env, |env| {
         let e = unsafe { engine(h) }?;
         Ok(e.check_corrections(&string(env, &text).unwrap_or_default()))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_net_sidenav_app_core_Native_motorways(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    answer(&mut env, |_| Ok(unsafe { engine(h) }?.motorways()))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_net_sidenav_app_core_Native_setTraffic(mut env: JNIEnv, _: JClass, h: jlong, answers: JString) -> jstring {
+    answer(&mut env, |env| {
+        let e = unsafe { engine(h) }?;
+        Ok(e.set_traffic(&string(env, &answers).unwrap_or_default()))
     })
 }
 
