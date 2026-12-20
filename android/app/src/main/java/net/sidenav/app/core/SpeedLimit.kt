@@ -52,7 +52,7 @@ class OverSpeed {
     }
 
     companion object {
-        const val TOLERANCE_KMH = 5
+        const val TOLERANCE_KMH = 3
         const val ON_MS = 3000L
         const val OFF_MS = 2000L
     }

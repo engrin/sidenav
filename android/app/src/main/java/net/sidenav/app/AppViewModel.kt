@@ -47,6 +47,7 @@ import net.sidenav.app.core.LocalTraffic
 import net.sidenav.app.core.Traffic
 import net.sidenav.app.core.TrafficEvent
 import java.io.File
+import kotlin.math.roundToInt
 
 /** Where the region files live: the app's own folder on shared storage, reachable over USB and `adb push`. */
 fun dataDir(c: Context): File = c.getExternalFilesDir(null) ?: c.filesDir
@@ -127,6 +128,8 @@ data class NavUi(
     /** The speed limit sign at the position (null: none to show), and whether the driver is too fast for it. */
     val limit: Int? = null,
     val overLimit: Boolean = false,
+    /** The town at the position (reverse search), for the street pill; null until known. */
+    val town: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -155,6 +158,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastMoveAt = 0L // last fix or coasting step
     private var lastReroute = 0L
     private var lastFix: Fix? = null
+    private var townAt: LatLon? = null // where the town was last looked up
+    private var townJob: Job? = null
 
     private val trafficPrefs = app.getSharedPreferences("traffic", Context.MODE_PRIVATE)
     private val _traffic = MutableStateFlow(TrafficUi(enabled = trafficPrefs.getBoolean("on", true)))
@@ -313,6 +318,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dest = s.destination ?: return
         stopNav()
         lastFix = null
+        townAt = null
         navigator = Navigator(route).also { it.sayLanes = _lanesOn.value }
         overSpeed = OverSpeed()
         _nav.value = NavUi(route, dest, s.side, s.optimize, simulating = simulate)
@@ -366,12 +372,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_voiceOn.value) say.forEach { voice.say(it) }
         val (limit, over) = limit(nav, st)
         _nav.update { it?.copy(state = st, gpsLost = false, lastSaid = say.lastOrNull() ?: it.lastSaid, limit = limit, overLimit = over) }
+        lookUpTown(st.snapped)
         if (st.arrived) {
             navJobs.forEach { it.cancel() }
             navJobs = emptyList()
             NavService.stop(getApplication())
         } else if (st.offRoute) {
             reroute(f)
+        }
+    }
+
+    /** The town for the street pill: a reverse search, again only after [TOWN_EVERY_M]. */
+    private fun lookUpTown(at: LatLon) {
+        val e = engine ?: return
+        val last = townAt
+        if (townJob?.isActive == true || (last != null && Format.metres(last, at) < TOWN_EVERY_M)) return
+        townAt = at
+        townJob = viewModelScope.launch {
+            val city = withContext(Dispatchers.Default) { runCatching { e.reverse(at, 1).firstOrNull()?.city }.getOrNull() }
+            if (city != null) _nav.update { it?.copy(town = city) }
         }
     }
 
@@ -554,14 +573,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- corrections (corrections.toml): load from a web address or edit on the phone
 
-    /** Reads the saved file when the Korrekturen screen opens. */
-    fun openCorrections() {
+    /**
+     * Reads the saved file when the Korrekturen screen opens; with [addAt] (from the drive: "Korrektur hier melden")
+     * an entry at that position and [heading] is appended to fill in.
+     */
+    fun openCorrections(addAt: LatLon? = null, heading: Double? = null) {
         viewModelScope.launch {
             val text = withContext(Dispatchers.IO) { store.read() }
             _corrections.value = CorrectionsUi(
                 text = text, saved = text, url = store.url, loadedAt = store.loadedAt, enabled = store.enabled,
             )
-            checkCorrections(text)
+            if (addAt != null) addCorrection(addAt, heading) else checkCorrections(text)
         }
     }
 
@@ -576,11 +598,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun correctionsUrl(url: String) = _corrections.update { it.copy(url = url, message = null) }
 
-    /** Appends an entry to fill in, at [at] (the start or GPS position) when known. */
-    fun addCorrection(at: LatLon?) {
+    /** Appends an entry to fill in, at [at] (the start or GPS position) when known, facing [heading] when known. */
+    fun addCorrection(at: LatLon?, heading: Double? = null) {
         val t = _corrections.value.text
         val pos = at?.let { "[%.5f, %.5f]".format(java.util.Locale.ROOT, it.lat, it.lon) } ?: "[48.0, 11.0]"
-        val entry = "[[correction]]\nkind    = \"stop\"\nat      = $pos\nheading = 0\nnote    = \"\"\n"
+        val entry = "[[correction]]\nkind    = \"stop\"\nat      = $pos\nheading = ${heading?.roundToInt()?.mod(360) ?: 0}\nnote    = \"\"\n"
         editCorrections(if (t.isBlank()) entry else t.trimEnd() + "\n\n" + entry)
     }
 
@@ -722,5 +744,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val GPS_LOST_MS = 6_000L
         /** Fixes come every second: after this without one, estimate the position along the route. */
         const val COAST_AFTER_MS = 2_500L
+        /** The town is looked up again after driving this far. */
+        const val TOWN_EVERY_M = 300.0
     }
 }

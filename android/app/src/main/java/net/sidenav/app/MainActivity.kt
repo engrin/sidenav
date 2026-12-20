@@ -20,11 +20,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.sidenav.app.core.LatLon
 import net.sidenav.app.ui.ArrivalScreen
 import net.sidenav.app.ui.CorrectionsScreen
 import net.sidenav.app.ui.FailedDataScreen
@@ -100,10 +102,20 @@ class MainActivity : ComponentActivity() {
                     }
                     // a drive in progress comes first
                     val d0 = s.data
+                    // where "Korrektur hier melden" was tapped while driving: the entry to add when Korrekturen opens
+                    var reportAt by remember { mutableStateOf<Pair<LatLon, Double>?>(null) }
                     nav?.let { n ->
+                        // the drive's "…" sheet opens Sprachausgabe, Verkehr or Korrekturen on top (below)
                         if (n.state?.arrived == true) ArrivalScreen(n, vm::stopNav)
-                        else if (d0 is Data.Ready) NavScreen(n, d0.region, mapDark, traffic.events, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav)
-                        return@Surface
+                        else if (overlay == null && d0 is Data.Ready) NavScreen(
+                            n, d0.region, mapDark, traffic.events, voiceOn, vm::voiceOn, vm::speedup, vm::stopNav,
+                            onOpen = { overlay = it },
+                            onReport = {
+                                reportAt = n.state?.let { it.snapped to it.bearing }
+                                overlay = "corrections"
+                            },
+                        )
+                        if (n.state?.arrived == true || overlay == null) return@Surface
                     }
                     when (overlay) {
                         "voice" -> {
@@ -124,7 +136,7 @@ class MainActivity : ComponentActivity() {
                         }
                         "corrections" -> {
                             CorrectionsScreen(
-                                c, vm::openCorrections, vm::correctionsUrl, vm::loadCorrections, vm::editCorrections,
+                                c, { vm.openCorrections(reportAt?.first, reportAt?.second); reportAt = null }, vm::correctionsUrl, vm::loadCorrections, vm::editCorrections,
                                 { vm.addCorrection(s.start?.point ?: s.position) }, vm::saveCorrections,
                                 vm::discardCorrections, vm::enableCorrections, vm::deleteCorrections,
                             ) { overlay = null }

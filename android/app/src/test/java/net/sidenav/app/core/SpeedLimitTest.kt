@@ -27,10 +27,10 @@ class SpeedLimitTest {
     @Test
     fun overTheLimitOnlyAfterSomeSeconds() {
         val o = OverSpeed()
-        assertFalse(o.update(0, 55.0, 50)) // within the tolerance
-        assertFalse(o.update(1000, 58.0, 50))
+        assertFalse(o.update(0, 53.0, 50)) // within the tolerance (3 km/h)
+        assertFalse(o.update(1000, 54.0, 50))
         assertFalse(o.update(2000, 58.0, 50))
-        assertFalse(o.update(3000, 54.0, 50)) // a dip resets the wait
+        assertFalse(o.update(3000, 52.0, 50)) // a dip resets the wait
         assertFalse(o.update(4000, 58.0, 50))
         assertFalse(o.update(6000, 58.0, 50))
         assertTrue(o.update(7000, 58.0, 50))

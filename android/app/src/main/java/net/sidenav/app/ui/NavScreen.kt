@@ -5,6 +5,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
+import net.sidenav.app.core.LatLon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,10 +84,33 @@ fun NavScreen(
     onVoice: (Boolean) -> Unit,
     onSpeedup: () -> Unit,
     onStop: () -> Unit,
+    /** Opens another screen from the "…" sheet: "voice" or "traffic". */
+    onOpen: (String) -> Unit,
+    /** "Korrektur hier melden": the Korrekturen screen with an entry at the position. */
+    onReport: () -> Unit,
 ) {
     KeepScreenOn()
     var confirmStop by remember { mutableStateOf(false) }
-    BackHandler { confirmStop = true }
+    var menu by remember { mutableStateOf(false) }
+    var steps by remember { mutableStateOf(false) }
+    var arrival by remember { mutableStateOf(false) }
+    // the rest of the route while the overview shows, null while following the car
+    var overview by remember { mutableStateOf<List<LatLon>?>(null) }
+    val st = n.state
+    val showOverview = { if (st != null) overview = remaining(n.route.geometry, st.along, st.snapped) }
+    LaunchedEffect(overview) {
+        if (overview != null) {
+            delay(OVERVIEW_MS)
+            overview = null
+        }
+    }
+    BackHandler {
+        when {
+            menu -> menu = false
+            overview != null -> overview = null
+            else -> confirmStop = true
+        }
+    }
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
@@ -86,11 +119,19 @@ fun NavScreen(
             dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Weiterfahren") } },
         )
     }
-    val st = n.state
+    if (arrival) {
+        ArrivalScreen(n, { arrival = false }, done = "Zurück zur Fahrt")
+        return
+    }
+    if (steps) {
+        StepsScreen(n) { steps = false }
+        return
+    }
     val follow = st?.let { Follow(it.snapped, it.bearing, it.speed) }
     Box(Modifier.fillMaxSize()) {
         val jams = remember(n.route, traffic) { traffic.filter { it.jam && Traffic.onRoute(it, n.route.geometry) }.map { it.line } }
-        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow, jams)
+        // the compass above the right column (behind the manoeuvre card it could not be seen)
+        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow, jams, overview, compassBottom = 236.dp)
 
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (st == null) {
@@ -105,34 +146,203 @@ fun NavScreen(
             }
         }
 
-        // limit sign and speed (left), voice on/off (right), above the bottom bar
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 96.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            if (st != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    n.limit?.let { LimitSign(it) }
-                    // red while too fast for the sign (core/SpeedLimit.kt OverSpeed)
-                    Column(
-                        Modifier.background(if (n.overLimit) SignRed else C.bg, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("${(st.speed * 3.6).roundToInt()}", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Text("km/h", fontSize = 12.sp, color = if (n.overLimit) C.text else C.muted)
-                    }
+        // limit sign and speed (left), the street (middle), overview and voice on/off (right), above the bottom bar
+        if (st != null) {
+            Column(
+                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 100.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                n.limit?.let { LimitSign(it, Modifier.zIndex(1f)) }
+                // red while too fast for the sign (core/SpeedLimit.kt OverSpeed)
+                Column(
+                    Modifier.padding(top = if (n.limit != null) 0.dp else 8.dp).offset(y = if (n.limit != null) (-8).dp else 0.dp)
+                        .size(64.dp).background(if (n.overLimit) SignRed else C.border, CircleShape)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "${(st.speed * 3.6).roundToInt()} km/h" + if (n.overLimit) ", zu schnell" else ""
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text("${(st.speed * 3.6).roundToInt()}", fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+                    Text("km/h", fontSize = 12.sp, color = Color(0xFFDFE5EC), lineHeight = 13.sp)
                 }
             }
-            Box(Modifier.weight(1f))
-            Box(
-                Modifier.size(56.dp).background(C.bg, RoundedCornerShape(16.dp)).clickable { onVoice(!voiceOn) }
-                    .semantics { contentDescription = if (voiceOn) "Sprachansagen stummschalten" else "Sprachansagen einschalten" },
-                contentAlignment = Alignment.Center,
+            StreetPill(
+                roadLabel(n.route.steps.getOrNull(st.next - 1)?.road.orEmpty()), n.town,
+                Modifier.align(Alignment.BottomCenter).padding(start = 92.dp, end = 92.dp, bottom = 104.dp),
+            )
+        }
+        Column(
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val on = overview != null
+            RoundButton(
+                if (on) "Zurück zur Fahrt" else "Routenübersicht", if (on) OverviewOn else C.bg,
+                { if (on) overview = null else showOverview() },
+            ) { OverviewIcon() }
+            RoundButton(
+                if (voiceOn) "Sprachansagen stummschalten" else "Sprachansagen einschalten", C.bg, { onVoice(!voiceOn) },
             ) { SpeakerIcon(voiceOn) }
         }
 
-        BottomBar(n, onSpeedup) { confirmStop = true }
+        BottomBar(n, { arrival = true }) { menu = true }
+
+        if (menu) {
+            MoreSheet(
+                n, onSpeedup,
+                onClose = { menu = false },
+                onOverview = { menu = false; showOverview() },
+                onOpen = { menu = false; onOpen(it) },
+                onReport = { menu = false; onReport() },
+                onSteps = { menu = false; steps = true },
+                onStop = { menu = false; confirmStop = true },
+            )
+        }
+    }
+}
+
+/** How long the overview shows before the map follows the car again. */
+private const val OVERVIEW_MS = 8_000L
+
+private val OverviewOn = Color(0xFF1D4F80)
+private val PillBorder = Color(0xFF2C4A6B)
+private val PillTown = Color(0xFFA9C4DE)
+private val StopBg = Color(0xFF3A1D1B)
+
+/** The route from [along] metres on, starting at [from] (the car). */
+private fun remaining(g: List<LatLon>, along: Double, from: LatLon): List<LatLon> {
+    var d = 0.0
+    for (i in 1 until g.size) {
+        d += Format.metres(g[i - 1], g[i])
+        if (d > along) return listOf(from) + g.subList(i, g.size)
+    }
+    return listOf(from) + g.takeLast(1)
+}
+
+/** A 56 dp square button over the map. */
+@Composable
+private fun RoundButton(label: String, bg: Color, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Box(
+        Modifier.size(56.dp).background(bg, RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { icon() }
+}
+
+/** The street being driven on (the road of the last manoeuvre passed) and the town, centred above the bottom bar. */
+@Composable
+private fun StreetPill(street: String, town: String?, modifier: Modifier) {
+    if (street.isEmpty() && town == null) return
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.background(Banner, RoundedCornerShape(12.dp)).border(1.dp, PillBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (street.isNotEmpty()) {
+                Text(street, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
+            }
+            town?.let { Text(it, fontSize = 13.sp, color = PillTown, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp) }
+        }
+    }
+}
+
+/** The "…" sheet: overview, voice, traffic, a correction here, the steps, and ending the drive. */
+@Composable
+private fun MoreSheet(
+    n: NavUi,
+    onSpeedup: () -> Unit,
+    onClose: () -> Unit,
+    onOverview: () -> Unit,
+    onOpen: (String) -> Unit,
+    onReport: () -> Unit,
+    onSteps: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+        )
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(C.surface, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp).size(width = 40.dp, height = 4.dp).background(C.border, RoundedCornerShape(2.dp)))
+            SheetItem("Routenübersicht", C.route, onOverview)
+            SheetItem("Sprachausgabe", C.muted) { onOpen("voice") }
+            SheetItem("Verkehr", Color(0xFFFF5A4F)) { onOpen("traffic") }
+            SheetItem("Korrektur hier melden", C.muted, onReport)
+            SheetItem("Schritte der Route", C.muted, onSteps)
+            if (n.simulating) SheetItem("Simulation ×${n.speedup} (schneller)", C.dim, onSpeedup)
+            Box(
+                Modifier.padding(top = 6.dp).fillMaxWidth().height(54.dp).background(StopBg, RoundedCornerShape(14.dp)).clickable(onClick = onStop),
+                contentAlignment = Alignment.Center,
+            ) { Text("Navigation beenden", color = C.error, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun SheetItem(label: String, dot: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(10.dp).background(dot, CircleShape))
+        Text(label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** "Schritte der Route": the manoeuvres still ahead, with the distance to each. */
+@Composable
+private fun StepsScreen(n: NavUi, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val st = n.state
+    val from = st?.next ?: 1
+    val along = st?.along ?: 0.0
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(4.dp)) { Text("‹ Zurück zur Fahrt", fontSize = 16.sp) }
+        Text("Schritte der Route", Modifier.padding(horizontal = 16.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            itemsIndexed(n.route.steps.drop(from)) { i, step ->
+                val arrive = from + i == n.route.steps.lastIndex
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ManeuverIcon(step, arrive, Modifier.size(32.dp))
+                    Text(
+                        if (arrive) "Ziel " + Format.side(n.route.arriveSide) else step.text,
+                        Modifier.weight(1f).padding(horizontal = 14.dp), fontSize = 17.sp,
+                        color = if (arrive) C.side else C.text,
+                    )
+                    Text(Format.distance((step.atM - along).coerceAtLeast(0.0)), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = C.muted)
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(C.raised))
+            }
+        }
+    }
+}
+
+/** Route overview: a line from a start dot to an end dot, as in the design. */
+@Composable
+private fun OverviewIcon() {
+    Canvas(Modifier.size(26.dp)) {
+        val s = size.width / 24f
+        val stroke = Stroke(2.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(C.text, 2.2f * s, Offset(6 * s, 19 * s), style = stroke)
+        drawCircle(C.text, 2.2f * s, Offset(18 * s, 5 * s), style = stroke)
+        val p = Path().apply {
+            moveTo(8 * s, 19 * s); lineTo(15 * s, 19 * s)
+            cubicTo(19.7f * s, 19 * s, 19.7f * s, 12 * s, 15 * s, 12 * s)
+            lineTo(9 * s, 12 * s)
+            cubicTo(4.3f * s, 12 * s, 4.3f * s, 5 * s, 9 * s, 5 * s)
+            lineTo(16 * s, 5 * s)
+        }
+        drawPath(p, C.text, style = stroke)
     }
 }
 
@@ -140,13 +350,13 @@ private val SignRed = Color(0xFFD7262E)
 
 /** A German speed limit sign: white disc, red ring, black number. */
 @Composable
-private fun LimitSign(kmh: Int) {
+private fun LimitSign(kmh: Int, modifier: Modifier = Modifier) {
     Box(
-        Modifier.size(58.dp).background(Color.White, CircleShape).border(6.dp, SignRed, CircleShape)
+        modifier.size(64.dp).background(Color.White, CircleShape).border(7.dp, SignRed, CircleShape)
             .semantics { contentDescription = "Höchstgeschwindigkeit $kmh" },
         contentAlignment = Alignment.Center,
     ) {
-        Text("$kmh", color = Color(0xFF111111), fontSize = if (kmh >= 100) 21.sp else 24.sp, fontWeight = FontWeight.Bold)
+        Text("$kmh", color = Color(0xFF111111), fontSize = if (kmh >= 100) 23.sp else 27.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -289,52 +499,60 @@ private fun DrawScope.lane(lane: Lane) {
 private fun roadLabel(r: String) = if (r.startsWith("→ ")) "Richtung " + r.removePrefix("→ ") else r
 
 @Composable
-private fun BottomBar(n: NavUi, onSpeedup: () -> Unit, onStop: () -> Unit) {
+private fun BottomBar(n: NavUi, onArrival: () -> Unit, onMore: () -> Unit) {
     val st = n.state
     Box(Modifier.fillMaxSize()) {
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(C.bg, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 14.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (st != null) {
-                Figure(LocalTime.now().plusSeconds(st.remainingS.toLong()).format(DateTimeFormatter.ofPattern("HH:mm")), "Ankunft")
-                Figure(Format.duration(st.remainingS), "noch")
-                Figure(Format.distance(st.remainingM), "noch")
+            val side = n.route.arriveSide
+            if (side == Side.RIGHT || side == Side.LEFT) {
+                // amber: the destination side; opens the Ankunft screen
+                Box(
+                    Modifier.height(52.dp).background(C.side, RoundedCornerShape(14.dp)).clickable(onClick = onArrival)
+                        .padding(horizontal = 8.dp)
+                        .semantics { contentDescription = "Ziel " + (if (side == Side.RIGHT) "rechts" else "links") + " (Ankunft ansehen)" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Ziel " + (if (side == Side.RIGHT) "R" else "L"), color = C.onSide, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+                }
             }
-            Box(Modifier.weight(1f))
-            if (n.simulating) {
-                TextButton(onClick = onSpeedup) { Text("Sim ×${n.speedup}", fontSize = 15.sp, color = C.muted) }
-            } else if (n.route.arriveSide == Side.RIGHT || n.route.arriveSide == Side.LEFT) {
-                Text(
-                    "Ziel " + (if (n.route.arriveSide == Side.RIGHT) "R" else "L"),
-                    Modifier.background(C.side, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
-                    color = C.onSide, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                )
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                if (st != null) {
+                    Figure(LocalTime.now().plusSeconds(st.remainingS.toLong()).format(DateTimeFormatter.ofPattern("HH:mm")), "Ankunft")
+                    Figure(Format.duration(st.remainingS), "noch")
+                    Figure(Format.distance(st.remainingM), "noch")
+                }
             }
-            Button(
-                onClick = onStop,
-                modifier = Modifier.height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = C.raised, contentColor = C.text),
-            ) { Text("Beenden", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+            Box(
+                Modifier.size(52.dp).background(C.raised, RoundedCornerShape(14.dp)).clickable(onClick = onMore)
+                    .semantics { contentDescription = "Mehr" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(26.dp)) {
+                    val s = size.width / 24f
+                    for (x in listOf(5f, 12f, 19f)) drawCircle(C.text, 2.2f * s, Offset(x * s, 12 * s))
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun Figure(value: String, label: String) {
-    Column {
-        Text(value, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp, maxLines = 1)
         Text(label, fontSize = 13.sp, color = C.muted)
     }
 }
 
 /** Ankunft: the destination side, large, in amber (amber always and only means the destination side). */
 @Composable
-fun ArrivalScreen(n: NavUi, onDone: () -> Unit) {
+fun ArrivalScreen(n: NavUi, onDone: () -> Unit, done: String = "Beenden") {
     BackHandler(onBack = onDone)
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(
@@ -363,7 +581,7 @@ fun ArrivalScreen(n: NavUi, onDone: () -> Unit) {
             onClick = onDone,
             modifier = Modifier.fillMaxWidth().height(60.dp),
             shape = RoundedCornerShape(16.dp),
-        ) { Text("Beenden", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+        ) { Text(done, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
     }
 }
 

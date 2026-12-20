@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Driving screen: the street you are on and the town in a pill above the bottom bar.
+- Driving screen: a route overview button above the voice button; it shows the rest of the route for 8 seconds,
+  then the map follows the car again (tap again to return at once).
+- Driving screen: a "…" button with Routenübersicht, Sprachausgabe, Verkehr, "Korrektur hier melden" (opens
+  "Korrekturen" with a new entry at the current position and direction), the remaining steps of the route and
+  "Navigation beenden".
+
+### Changed
+
+- Driving screen: the destination side is a small amber button ("Ziel R" / "Ziel L") on the left of the bottom bar
+  that shows the arrival screen; the "Beenden" button is gone (end the drive from the "…" menu or with Back).
+- The speed below the limit sign turns red from 3 km/h over the limit (was 5 km/h).
+
+### Fixed
+
+- The map's compass was hidden behind the manoeuvre card; it now sits above the buttons on the right.
+
 ## [0.11] - 2026-12-17
 
 ### Added

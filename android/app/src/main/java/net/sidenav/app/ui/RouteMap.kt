@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.view.Gravity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -78,7 +81,12 @@ fun RouteMap(
     follow: Follow? = null,
     /** Jams on the route (live traffic), drawn red over it. */
     jams: List<List<LatLon>> = emptyList(),
+    /** While set (with [follow]): the camera shows these points (the rest of the route) instead of following the car. */
+    overview: List<LatLon>? = null,
+    /** With [follow]: the compass sits at the right edge this far above the bottom (else MapLibre's top right). */
+    compassBottom: Dp? = null,
 ) {
+    val density = LocalDensity.current
     val context = LocalContext.current
     val mapView = remember {
         MapLibre.getInstance(context)
@@ -111,6 +119,10 @@ fun RouteMap(
             map.uiSettings.isLogoEnabled = false
             map.uiSettings.isAttributionEnabled = false // shown below as text, always visible
             map.uiSettings.isRotateGesturesEnabled = false
+            if (compassBottom != null) with(density) {
+                map.uiSettings.compassGravity = Gravity.BOTTOM or Gravity.END
+                map.uiSettings.setCompassMargins(0, 0, 20.dp.roundToPx(), compassBottom.roundToPx())
+            }
             map.cameraPosition = CameraPosition.Builder().target(LatLng(dest.lat, dest.lon)).zoom(14.0).build()
         }
     }
@@ -165,11 +177,24 @@ fun RouteMap(
         style?.getSourceAs<GeoJsonSource>(JAMS)?.setGeoJson(if (jams.isEmpty()) EMPTY else linesJson(jams))
     }
 
-    LaunchedEffect(style, follow) {
+    // the overview: north up, flat, the rest of the route between the manoeuvre card and the bottom bar
+    LaunchedEffect(style, overview) {
+        val pts = overview ?: return@LaunchedEffect
+        if (style == null || pts.distinct().size < 2) return@LaunchedEffect
+        val b = LatLngBounds.Builder()
+        pts.forEach { b.include(LatLng(it.lat, it.lon)) }
+        val (side, top, bottom) = with(density) { Triple(90.dp.roundToPx(), 250.dp.roundToPx(), 150.dp.roundToPx()) }
+        mapView.getMapAsync {
+            it.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 0.0, 0.0, side, top, side, bottom), 900)
+        }
+    }
+
+    LaunchedEffect(style, follow, overview == null) {
         val st = style ?: return@LaunchedEffect
         val f = follow ?: return@LaunchedEffect
         st.getSourceAs<GeoJsonSource>(ME)?.setGeoJson(pointJson(f.at))
         st.getLayerAs<SymbolLayer>(ME)?.setProperties(iconRotate(f.bearing.toFloat()))
+        if (overview != null) return@LaunchedEffect
         val zoom = when {
             f.speed > 22 -> 15.0 // motorway: see further ahead
             f.speed > 14 -> 16.0
