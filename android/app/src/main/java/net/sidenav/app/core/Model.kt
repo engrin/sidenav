@@ -76,6 +76,8 @@ data class Route(
     val targetStreetFound: Boolean?,
     /** Posted speed limits along the route, as change points (see [SpeedLimit]). */
     val limits: List<LimitChange> = emptyList(),
+    /** The street along the route, as change points (see [StreetName]); empty from an older bridge. */
+    val names: List<NameChange> = emptyList(),
     /** Seconds of [durationS] lost in jams on the route (live traffic). */
     val trafficS: Double = 0.0,
 )
@@ -141,6 +143,7 @@ object Json {
         val geo = r.getJSONArray("geometry")
         val steps = r.getJSONArray("steps")
         val limits = r.getJSONArray("limits")
+        val names = r.optJSONArray("names") ?: JSONArray()
         return RouteResult.Ok(
             Route(
                 distanceM = r.getDouble("distance_m"),
@@ -153,6 +156,9 @@ object Json {
                 targetStreetFound = if (r.isNull("target_street_found")) null else r.getBoolean("target_street_found"),
                 limits = (0 until limits.length()).map { i ->
                     limits.getJSONArray(i).let { LimitChange(it.getDouble(0), it.getInt(1)) }
+                },
+                names = (0 until names.length()).map { i ->
+                    names.getJSONArray(i).let { NameChange(it.getDouble(0), it.getString(1)) }
                 },
                 trafficS = r.optDouble("traffic_s", 0.0),
             )

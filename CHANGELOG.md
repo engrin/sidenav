@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Driving screen: the street you are on and the town in a pill above the bottom bar.
+- Driving screen: the street you are on and the town in a pill above the bottom bar. The street follows your
+  position along the route, so it also changes where the road only changes its name (Oberanger, Lindwurmstraße);
+  on motorways without a name it shows the number ("A 96").
 - Driving screen: a route overview button above the voice button; it shows the rest of the route for 8 seconds,
   then the map follows the car again (tap again to return at once).
 - Driving screen: a "…" button with Routenübersicht, Sprachausgabe, Verkehr, "Korrektur hier melden" (opens

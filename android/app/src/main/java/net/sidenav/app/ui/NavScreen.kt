@@ -63,6 +63,7 @@ import net.sidenav.app.core.Lane
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.Side
 import net.sidenav.app.core.Step
+import net.sidenav.app.core.StreetName
 import net.sidenav.app.core.Traffic
 import net.sidenav.app.core.TrafficEvent
 import java.time.LocalTime
@@ -168,7 +169,8 @@ fun NavScreen(
                 }
             }
             StreetPill(
-                roadLabel(n.route.steps.getOrNull(st.next - 1)?.road.orEmpty()), n.town,
+                roadLabel(StreetName.at(n.route.names, st.along, n.route.steps.getOrNull(st.next - 1)?.road.orEmpty())),
+                n.town,
                 Modifier.align(Alignment.BottomCenter).padding(start = 92.dp, end = 92.dp, bottom = 104.dp),
             )
         }
@@ -230,7 +232,7 @@ private fun RoundButton(label: String, bg: Color, onClick: () -> Unit, icon: @Co
     ) { icon() }
 }
 
-/** The street being driven on (the road of the last manoeuvre passed) and the town, centred above the bottom bar. */
+/** The street being driven on (at the position along the route, see [StreetName]) and the town, centred above the bottom bar. */
 @Composable
 private fun StreetPill(street: String, town: String?, modifier: Modifier) {
     if (street.isEmpty() && town == null) return

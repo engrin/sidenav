@@ -53,7 +53,8 @@ class JsonTest {
                  "location":{"lat":48.10,"lon":11.54},"at_m":56800.0,"distance_m":0.0,"bearing_before":10.0,
                  "bearing_after":10.0,"text":"Sie haben Ihr Ziel erreicht. Es befindet sich rechts."}],
                "arrive_side":"right","requested_side":"right","side_satisfied":true,"target_street_found":true,
-               "limits":[[0.0,0],[456.9,60],[4056.1,255]]}}"""
+               "limits":[[0.0,0],[456.9,60],[4056.1,255]],
+               "names":[[0.0,"Saarburgstraße"],[3296.8,"→ A 96"],[3592.0,"A 96"]]}}"""
         )
         assertTrue(r is RouteResult.Ok)
         val route = (r as RouteResult.Ok).route
@@ -62,6 +63,10 @@ class JsonTest {
         assertNull(route.steps[0].modifier)
         assertEquals(true, route.targetStreetFound)
         assertEquals(listOf(LimitChange(0.0, 0), LimitChange(456.9, 60), LimitChange(4056.1, 255)), route.limits)
+        assertEquals(
+            listOf(NameChange(0.0, "Saarburgstraße"), NameChange(3296.8, "→ A 96"), NameChange(3592.0, "A 96")),
+            route.names,
+        )
     }
 
     @Test
@@ -90,6 +95,7 @@ class JsonTest {
         assertEquals("beide Spuren", steps[0].sayLanes)
         assertNull(steps[1].lanes)
         assertEquals("", steps[1].sayLanes)
+        assertEquals(emptyList<NameChange>(), (r as RouteResult.Ok).route.names) // no "names": an older bridge
     }
 
     @Test
