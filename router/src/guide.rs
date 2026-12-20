@@ -124,6 +124,11 @@ pub struct Route {
     /// Posted speed limits along the route, `[from_m, kmh]`: the limit from `from_m` metres on until the next entry.
     /// 0 = not mapped, 255 ([`crate::format::LIMIT_NONE`]) = no limit. Starts at 0; neighbours differ.
     pub limits: Vec<(f64, u8)>,
+    /// The street driven on along the route, `[from_m, name]`: the street's name (its ref, "A 9", when it has no
+    /// name; "→ A 9" on an unnamed ramp, as in [`Step::road`]) from `from_m` metres on until the next entry; "" =
+    /// unnamed. Name changes are no steps (dropped as no manoeuvre), so this is the list to show the street from.
+    /// Unnamed pieces shorter than [`UNNAMED_GAP_M`] keep the name before them. Starts at 0; neighbours differ.
+    pub names: Vec<(f64, String)>,
     /// Seconds of `duration_s` lost in live traffic (jams on the route, [`crate::Options::traffic`]).
     pub traffic_s: f64,
 }
@@ -521,6 +526,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         side_satisfied: path.side_satisfied,
         target_street_found: path.target_street_found,
         limits: limits(g, &path.dedges, &lens),
+        names: names(g, &path.dedges, &lens),
         traffic_s: path.traffic_s,
     }
 }
@@ -535,6 +541,53 @@ fn limits(g: &Graph, dedges: &[u32], lens: &[f64]) -> Vec<(f64, u8)> {
             out.push(((at * 10.0_f64).round() / 10.0, v));
         }
         at += l;
+    }
+    out
+}
+
+/// An unnamed piece shorter than this between named ones (a junction's connector, a slip lane) keeps the name before
+/// it in [`Route::names`], so the street shown does not flicker away for a moment.
+pub const UNNAMED_GAP_M: f64 = 30.0;
+
+/// The street of each driven piece, as change points along the route (see [`Route::names`]).
+fn names(g: &Graph, dedges: &[u32], lens: &[f64]) -> Vec<(f64, String)> {
+    let label = |i: usize| {
+        let own = |d: u32| {
+            let e = d >> 1;
+            let name = g.edge_name(e);
+            if name.is_empty() { g.edge_ref(e).to_string() } else { name.to_string() }
+        };
+        let l = own(dedges[i]);
+        if !l.is_empty() || !g.info(dedges[i] >> 1).link {
+            return l;
+        }
+        // an unnamed ramp: the road it leads to
+        match dedges[i + 1..].iter().find(|&&d| !g.info(d >> 1).link).map(|&d| own(d)) {
+            Some(to) if !to.is_empty() => format!("{TOWARD}{to}"),
+            _ => String::new(),
+        }
+    };
+    // runs of the same label: (from_m, length, label)
+    let mut runs: Vec<(f64, f64, String)> = Vec::new();
+    let mut at = 0.0;
+    for (i, &l) in lens.iter().enumerate() {
+        if l > 0.0 {
+            let lab = label(i);
+            match runs.last_mut() {
+                Some(r) if r.2 == lab => r.1 += l,
+                _ => runs.push((at, l, lab)),
+            }
+        }
+        at += l;
+    }
+    let mut out: Vec<(f64, String)> = Vec::new();
+    for (from, len, lab) in runs {
+        if lab.is_empty() && len < UNNAMED_GAP_M && !out.is_empty() {
+            continue; // keeps the name before it
+        }
+        if out.last().map(|x| &x.1) != Some(&lab) {
+            out.push(((from * 10.0_f64).round() / 10.0, lab));
+        }
     }
     out
 }
