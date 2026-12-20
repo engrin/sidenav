@@ -104,6 +104,20 @@ fn route_carries_the_posted_limits() {
 }
 
 #[test]
+fn route_carries_the_street_names() {
+    let Some(e) = engine() else { return };
+    let req = r#"{"from":[48.13743,11.57549],"to":[48.102804,11.5404511],"side":"right","target_street":"Plinganserstraße","optimize":"time"}"#;
+    let r: Value = serde_json::from_str(&e.route(req)).unwrap();
+    let n = r["route"]["names"].as_array().unwrap();
+    // [[from_m, name], …] from 0 m, with the name changes the steps leave out
+    assert_eq!(n[0][0], 0.0, "{n:?}");
+    assert!(n.iter().all(|x| x.as_array().unwrap().len() == 2 && x[1].is_string()));
+    for s in ["Oberanger", "Lindwurmstraße", "Plinganserstraße"] {
+        assert!(n.iter().any(|x| x[1] == s), "{s} missing in {n:?}");
+    }
+}
+
+#[test]
 fn a_postcode_alone_gives_its_towns() {
     let Some(e) = engine() else { return };
     let places: Value = serde_json::from_str(&e.search("86929", None, 5)).unwrap();
