@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12] - 2026-12-20
+
 ### Added
 
 - Driving screen: the street you are on and the town in a pill above the bottom bar. The street follows your
@@ -212,7 +214,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.11...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.12...HEAD
+[0.12]: https://github.com/engrin/sidenav/compare/v0.11...v0.12
 [0.11]: https://github.com/engrin/sidenav/compare/v0.10...v0.11
 [0.10]: https://github.com/engrin/sidenav/compare/v0.9...v0.10
 [0.9]: https://github.com/engrin/sidenav/compare/v0.8...v0.9
