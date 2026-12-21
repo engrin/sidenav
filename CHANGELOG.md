@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Driving screen: the car arrow on the map is 1.5 times as big.
+
 ### Fixed
 
 - Lane advice at motorway junctions where your motorway goes on: driving west on the A 96 at Dreieck München

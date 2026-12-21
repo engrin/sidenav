@@ -224,11 +224,16 @@ private const val DEST = "dest"
 private const val JAMS = "jams"
 private const val ME = "me"
 
-/** The car: a white arrow with a blue edge, pointing up (the symbol layer turns it to the direction of travel). */
+/**
+ * The car: a white arrow with a blue edge, pointing up (the symbol layer turns it to the direction of travel). Drawn on
+ * a 72 px grid and scaled by 1.5, so it is 108 px, centred in the bitmap (the symbol's anchor).
+ */
 private fun arrowBitmap(): Bitmap {
+    val scale = 1.5f
     val n = 72
-    val b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+    val b = Bitmap.createBitmap((n * scale).toInt(), (n * scale).toInt(), Bitmap.Config.ARGB_8888)
     val c = Canvas(b)
+    c.scale(scale, scale)
     val path = Path().apply {
         moveTo(n / 2f, 6f)
         lineTo(n - 12f, n - 8f)
