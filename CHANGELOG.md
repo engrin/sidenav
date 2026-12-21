@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Lane advice at motorway junctions where your motorway goes on: driving west on the A 96 at Dreieck München
+  Süd-West, "Links halten, weiter auf A 96" now comes with the lane strip "die zwei linken Spuren" (the two right
+  lanes go onto the A 99). Before, staying on the motorway past a ramp gave no instruction and so no lane advice;
+  now it does where the ramp leads onto another motorway and the map has lanes only for it. Exits to towns and rest
+  areas stay silent.
+
 ## [0.12] - 2026-12-20
 
 ### Added

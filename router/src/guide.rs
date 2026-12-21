@@ -179,6 +179,31 @@ fn drop_non_manoeuvres(steps: &mut Vec<Step>) {
     steps.retain(|s| !s.bend && !(s.kind == Kind::Continue && s.modifier == Some(Modifier::Straight)));
 }
 
+/// Ramps followed from a motorway at most this far to find the road they lead to.
+const RAMP_M: f64 = 3000.0;
+
+/// Whether ramp `d` leads onto a motorway other than `own_ref` (an interchange, not an exit): its ramps are followed,
+/// every branch, up to [`RAMP_M`].
+fn to_other_motorway(g: &Graph, d: u32, own_ref: &str) -> bool {
+    let mut todo = vec![(d, 0.0)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((d, m)) = todo.pop() {
+        let i = g.info(d >> 1);
+        if !i.link {
+            if i.class == class::MOTORWAY && g.edge_ref(d >> 1) != own_ref {
+                return true;
+            }
+            continue;
+        }
+        let m = m + g.edge_len_m(d >> 1);
+        if m > RAMP_M || !seen.insert(d) {
+            continue;
+        }
+        todo.extend(g.out(g.d_head(d)).iter().filter(|&&o| o != d ^ 1).map(|&o| (o, m)));
+    }
+    false
+}
+
 fn road_label(g: &Graph, d: u32) -> String {
     let e = d >> 1;
     let (name, r) = (g.edge_name(e), g.edge_ref(e));
@@ -476,15 +501,27 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                 .filter(|&o| turn_angle(bb, g.d_start_bearing(o)).abs() < 45.0)
                 .collect();
             let near: Vec<f64> = near_ways.iter().map(|&o| turn_angle(bb, g.d_start_bearing(o))).collect();
+            let keep = if near.iter().all(|&x| x > angle) { Modifier::SlightLeft } else if near.iter().all(|&x| x < angle) { Modifier::SlightRight } else { m };
             // Staying on the same road while the other branch is a ramp or a smaller road (driving past a motorway
-            // exit) is not a decision worth announcing.
+            // exit) is not a decision worth announcing, unless the ramp leads onto another motorway and lanes go
+            // only to it (a motorway junction with lane arrows): then the driver has to pick the lanes.
+            let branch_right = match keep {
+                Modifier::SlightLeft => Some(true),
+                Modifier::SlightRight => Some(false),
+                _ => None,
+            };
+            let junction = |r: bool| {
+                ib.class == class::MOTORWAY
+                    && near_ways.iter().any(|&o| to_other_motorway(g, o, g.edge_ref(b >> 1)))
+                    && crate::lanes::branch_only_lanes(g, &path.dedges, i, r) > 0
+            };
             let stays_on_main = !renamed
                 && near_ways.iter().all(|&o| {
                     let io = g.info(o >> 1);
                     (io.link && !ib.link) || io.class > ib.class
-                });
+                })
+                && !branch_right.is_some_and(junction);
             if !near.is_empty() && !stays_on_main {
-                let keep = if near.iter().all(|&x| x > angle) { Modifier::SlightLeft } else if near.iter().all(|&x| x < angle) { Modifier::SlightRight } else { m };
                 steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba));
             } else if renamed && !label.is_empty() {
                 // a new name where the road bends and nothing else is near (e.g. Lindenstraße runs into

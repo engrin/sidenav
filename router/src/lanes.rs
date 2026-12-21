@@ -54,6 +54,18 @@ fn approach<'a>(g: &'a Graph, path: &[u32], i: usize) -> Option<(&'a [u32], bool
     }
 }
 
+/// How many car lanes at the end of `path[i]` (see [`approach`]) lead only to the `right` (or left) side: every arrow
+/// of the lane points there (a lane without arrows goes straight on; a shared `through;slight_right` lane does not
+/// count). 0 when the lanes carry no arrows.
+pub(crate) fn branch_only_lanes(g: &Graph, path: &[u32], i: usize, right: bool) -> usize {
+    use lane::*;
+    let side = if right { SLIGHT_RIGHT | RIGHT | SHARP_RIGHT } else { SLIGHT_LEFT | LEFT | SHARP_LEFT };
+    match approach(g, path, i) {
+        Some((masks, true)) => masks.iter().filter(|&&m| m & NO_CAR == 0 && arrows(m) & !side == 0).count(),
+        _ => 0,
+    }
+}
+
 /// Lane arrows that fit a step, best first. `straighter`: another way at the junction goes straighter on, so a
 /// slight turn is a turn, not the road's own bend. `right_of_others`: the way taken leaves to the right of every
 /// other way (a motorway exit is told by that, its angle is often below that of a turn).

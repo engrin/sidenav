@@ -135,3 +135,29 @@ fn route_follows_the_lane_arrows_through_a_junction_box() {
     assert_eq!(strip(s), lanes(&[("left", true), ("left", true), ("through", false), ("through", false)]));
     assert_eq!(s.say_lanes, "die zwei linken Spuren benutzen");
 }
+
+#[test]
+fn keeping_on_the_motorway_where_lanes_branch_off() {
+    let Some(g) = graph() else { return };
+    // Plinganserstraße 134 → Landsberg am Lech, Hauptplatz: west on the A 96, which keeps its name past the ramps on
+    // the right. Driving past a ramp made no step, so the junction with the A 99 had no lane advice.
+    let r = route(&g, (48.1028040, 11.5404511), (48.049810, 10.877640), "Hauptplatz");
+
+    // after the Gräfelfing Tunnel (way 290146639, through|through|through;slight_right|slight_right): an exit to a
+    // town (München-Freiham-Süd), no step
+    assert!(r.steps.iter().all(|s| sidenav_router::geo::dist(s.location, P::new(48.1304668, 11.4211772)) > 200.0));
+
+    // Dreieck München Süd-West (way 95995652, through|through|slight_right|slight_right, ref:lanes
+    // A 96|A 96|A 99|A 99): the two right lanes go onto the A 99, the route keeps to the two left ones
+    let s = near(&r, 48.1286219, 11.4084756);
+    assert_eq!((s.kind, s.road.as_str()), (Kind::Fork, "A 96"));
+    assert_eq!(strip(s), lanes(&[("through", true), ("through", true), ("slight_right", false), ("slight_right", false)]));
+    assert_eq!(s.say_lanes, "die zwei linken Spuren benutzen");
+
+    // exits to towns and rest areas stay silent, also where a lane ends there: Germering-Süd (way 327070360,
+    // none|none|none|slight_right), the rest area Kreuzlinger Forst (way 289441720, the same), Gilching-West (way
+    // 103394452, none|none|slight_right, the A 96 goes on with two lanes)
+    for (lat, lon) in [(48.11812, 11.390658), (48.110309, 11.348559), (48.0930304, 11.2870373)] {
+        assert!(r.steps.iter().all(|s| sidenav_router::geo::dist(s.location, P::new(lat, lon)) > 200.0));
+    }
+}
