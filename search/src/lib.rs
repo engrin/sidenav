@@ -563,10 +563,10 @@ mod tests {
         assert_eq!(t.number.as_deref(), Some("134"));
         assert_eq!(t.streets, ["plinganserstrasse"]);
         assert_eq!(t.words, ["Plinganser", "Str", "München"]);
-        let t = Typed::of("St.-Martin-Str. 8a, Penzing");
+        let t = Typed::of("St.-Martin-Str. 8a, Landsberg");
         assert_eq!((t.number.as_deref(), t.streets.as_slice()), (Some("8a"), &["stmartinstrasse".to_string()][..]));
         // a postcode is no house number, a parking place no street
-        let t = Typed::of("Parkplatz 86929 Penzing");
+        let t = Typed::of("Parkplatz 86899 Landsberg");
         assert_eq!((t.number, t.streets.len()), (None, 0));
     }
 
