@@ -66,6 +66,11 @@ pub(crate) fn branch_only_lanes(g: &Graph, path: &[u32], i: usize, right: bool) 
     }
 }
 
+/// The number of car lanes at the end of directed edge `d`; None when not mapped (or a single lane without arrows).
+pub(crate) fn car_lanes(g: &Graph, d: u32) -> Option<usize> {
+    g.lanes(d).map(|(masks, _)| masks.iter().filter(|&&m| m & lane::NO_CAR == 0).count())
+}
+
 /// Lane arrows that fit a step, best first. `straighter`: another way at the junction goes straighter on, so a
 /// slight turn is a turn, not the road's own bend. `right_of_others`: the way taken leaves to the right of every
 /// other way (a motorway exit is told by that, its angle is often below that of a turn).

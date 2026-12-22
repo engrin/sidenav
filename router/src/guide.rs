@@ -515,15 +515,30 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                     && near_ways.iter().any(|&o| to_other_motorway(g, o, g.edge_ref(b >> 1)))
                     && crate::lanes::branch_only_lanes(g, &path.dedges, i, r) > 0
             };
-            let stays_on_main = !renamed
+            // The street goes on, straightest, with all its lanes while a one-lane road branches off from an added
+            // lane (München, Plinganserstraße north at the Mittlerer Ring: two lanes on, the one-lane B 11 leaves to
+            // the right): no lane to pick, so no "keep left", even when the ref stays with the branch.
+            let lanes_go_on = || {
+                let name = g.edge_name(b >> 1);
+                let Some(n) = crate::lanes::car_lanes(g, a).filter(|&n| n >= 2) else { return false };
+                !name.is_empty()
+                    && name == g.edge_name(a >> 1)
+                    && crate::lanes::car_lanes(g, b).is_some_and(|nb| nb >= n)
+                    && near.iter().all(|&x| angle.abs() < x.abs())
+                    && near_ways.iter().all(|&o| crate::lanes::car_lanes(g, o).unwrap_or(1) == 1)
+                    && branch_right.is_some_and(|r| crate::lanes::branch_only_lanes(g, &path.dedges, i, r) == 0)
+            };
+            let goes_on = !near.is_empty() && lanes_go_on();
+            let stays_on_main = (!renamed
                 && near_ways.iter().all(|&o| {
                     let io = g.info(o >> 1);
                     (io.link && !ib.link) || io.class > ib.class
                 })
-                && !branch_right.is_some_and(junction);
+                && !branch_right.is_some_and(junction))
+                || goes_on;
             if !near.is_empty() && !stays_on_main {
                 steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba));
-            } else if renamed && !label.is_empty() {
+            } else if renamed && !label.is_empty() && !goes_on {
                 // a new name where the road bends and nothing else is near (e.g. Lindenstraße runs into
                 // Hauptstraße) is no manoeuvre either, unless it joins a main road (giving way there)
                 let joins_main = ib.class <= class::TERTIARY && ia.class > ib.class;

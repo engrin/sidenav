@@ -161,3 +161,22 @@ fn keeping_on_the_motorway_where_lanes_branch_off() {
         assert!(r.steps.iter().all(|s| sidenav_router::geo::dist(s.location, P::new(lat, lon)) > 200.0));
     }
 }
+
+#[test]
+fn no_keep_left_where_the_street_goes_on_with_all_its_lanes() {
+    let Some(g) = graph() else { return };
+    // Plinganserstraße north at the Mittlerer Ring, München: the two lanes (way 25288457, lanes=2, ref B 11) go on
+    // as Plinganserstraße (way 25288456, lanes=2, no ref) while the one-lane B 11 (way 25288448, lanes=1) leaves to
+    // the right for Brudermühlstraße. Going straight on is no lane choice: no "Links halten" there.
+    let fork = P::new(48.109898, 11.539852);
+    let plan_to = |to: P| plan(&g, P::new(48.0990, 11.5415), to, &Options::default(), Lang::De).unwrap();
+    for (lat, lon) in [(48.1176, 11.5372), (48.1215, 11.5030)] {
+        // Am Harras (straight on), Westpark (straight on, then right onto the Ring westbound)
+        let r = plan_to(P::new(lat, lon));
+        assert!(r.steps.iter().all(|s| sidenav_router::geo::dist(s.location, fork) > 50.0), "keep step to {lat},{lon}");
+    }
+    // taking the branch still is a step: Sendlinger Tor, along the B 11 onto Brudermühlstraße
+    let r = plan_to(P::new(48.1339, 11.5668));
+    let s = near(&r, fork.lat, fork.lon);
+    assert_eq!((s.kind, s.text.as_str()), (Kind::Fork, "Rechts halten, weiter auf B 11"));
+}
