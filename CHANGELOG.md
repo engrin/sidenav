@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Driving screen: the map zooms smoothly with your speed, showing about 40 seconds of road ahead (closer in town,
+  further out on the motorway), and closes in on the next turn or exit before you reach it. The camera glides along
+  instead of jumping once a second, turns into a bend shortly before it, and the car sits lower on the screen
+  (still above the street name). Zooming the map with two fingers keeps your zoom for 15 seconds while the map
+  follows on; moving the map stops following for 15 seconds.
+
 ## [0.13] - 2026-12-22
 
 ### Changed

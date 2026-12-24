@@ -61,6 +61,7 @@ import net.sidenav.app.NavUi
 import net.sidenav.app.core.Format
 import net.sidenav.app.core.Lane
 import net.sidenav.app.core.Region
+import net.sidenav.app.core.RouteBearing
 import net.sidenav.app.core.Side
 import net.sidenav.app.core.Step
 import net.sidenav.app.core.StreetName
@@ -128,11 +129,17 @@ fun NavScreen(
         StepsScreen(n) { steps = false }
         return
     }
-    val follow = st?.let { Follow(it.snapped, it.bearing, it.speed) }
+    val bearings = remember(n.route) { RouteBearing(n.route.geometry) }
+    // off the route: the car's own direction, no manoeuvre to close in on
+    val follow = st?.let {
+        if (it.offRoute) Follow(it.snapped, it.bearing, it.speed)
+        else Follow(it.snapped, it.bearing, it.speed, bearings.at(it.along) ?: it.bearing, it.next, it.toNext)
+    }
     Box(Modifier.fillMaxSize()) {
         val jams = remember(n.route, traffic) { traffic.filter { it.jam && Traffic.onRoute(it, n.route.geometry) }.map { it.line } }
         // the compass above the right column (behind the manoeuvre card it could not be seen)
-        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow, jams, overview, compassBottom = 236.dp)
+        // the car above the street pill and the speed sign (they reach about 160 dp up)
+        RouteMap(region, n.route, n.dest.point, mapDark, Modifier.fillMaxSize(), follow, jams, overview, compassBottom = 236.dp, carBottom = 190.dp)
 
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (st == null) {

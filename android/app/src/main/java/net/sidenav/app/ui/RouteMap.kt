@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
+import android.os.SystemClock
+import android.util.Log
 import android.graphics.Typeface
 import android.view.Gravity
 import androidx.compose.foundation.background
@@ -30,10 +33,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import net.sidenav.app.BuildConfig
+import net.sidenav.app.core.AutoZoom
+import net.sidenav.app.core.Format
 import net.sidenav.app.core.LatLon
 import net.sidenav.app.core.Region
 import net.sidenav.app.core.Route
 import net.sidenav.app.core.Traffic
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.MapLibre
@@ -41,6 +48,9 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
@@ -63,8 +73,34 @@ import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.sources.GeoJsonSource
 
-/** While driving: where the car is, the direction it faces, its speed (m/s, for the zoom). */
-data class Follow(val at: LatLon, val bearing: Double, val speed: Double)
+/**
+ * While driving: where the car is, the direction it faces, its speed (m/s), the camera's direction ([view], turning
+ * into the next piece of the route ahead of the car), and the next manoeuvre ([next] its step index, [toNext] metres).
+ */
+data class Follow(
+    val at: LatLon,
+    val bearing: Double,
+    val speed: Double,
+    val view: Double = bearing,
+    val next: Int = 0,
+    val toNext: Double = Double.MAX_VALUE,
+)
+
+/** The driving camera's state between fixes (not Compose state: changed by map listeners and the fix effect). */
+private class Cam {
+    val zoom = AutoZoom()
+    var fixAt = 0L
+    var last: Follow? = null
+    /** The camera is on the car (a follow step ran): the arrow is drawn at the camera's target, moving with it. */
+    var locked = false
+    /** Until then (elapsedRealtime): not following (the user moved the map) or keeping the user's zoom. */
+    var panUntil = 0L
+    var zoomUntil = 0L
+    /** A finger gesture is in progress. */
+    var gesture = false
+    var listening = false
+    var style: Style? = null
+}
 
 /**
  * The region's offline map (Protomaps PMTiles, if present) with the route and the destination on top, [dark] or
@@ -85,6 +121,8 @@ fun RouteMap(
     overview: List<LatLon>? = null,
     /** With [follow]: the compass sits at the right edge this far above the bottom (else MapLibre's top right). */
     compassBottom: Dp? = null,
+    /** With [follow]: the car stays at least this far above the bottom (clear of the overlays there). */
+    carBottom: Dp = 0.dp,
 ) {
     val density = LocalDensity.current
     val context = LocalContext.current
@@ -95,6 +133,8 @@ fun RouteMap(
     }
     var style by remember { mutableStateOf<Style?>(null) }
     var fitted by remember { mutableStateOf<Route?>(null) } // the route the camera was fitted to
+    val cam = remember { Cam() }
+    val carClear = with(density) { carBottom.toPx() }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -156,6 +196,8 @@ fun RouteMap(
                     // always shown; labels make room for it
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP), iconAllowOverlap(true), iconIgnorePlacement(false)))
                 style = st
+                cam.style = st
+                cam.locked = false // the arrow is placed again with the next fix
             }
         }
     }
@@ -184,27 +226,71 @@ fun RouteMap(
         val b = LatLngBounds.Builder()
         pts.forEach { b.include(LatLng(it.lat, it.lon)) }
         val (side, top, bottom) = with(density) { Triple(90.dp.roundToPx(), 250.dp.roundToPx(), 150.dp.roundToPx()) }
+        cam.locked = false
         mapView.getMapAsync {
             it.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 0.0, 0.0, side, top, side, bottom), 900)
         }
     }
 
     LaunchedEffect(style, follow, overview == null) {
-        val st = style ?: return@LaunchedEffect
+        style ?: return@LaunchedEffect
         val f = follow ?: return@LaunchedEffect
-        st.getSourceAs<GeoJsonSource>(ME)?.setGeoJson(pointJson(f.at))
-        st.getLayerAs<SymbolLayer>(ME)?.setProperties(iconRotate(f.bearing.toFloat()))
-        if (overview != null) return@LaunchedEffect
-        val zoom = when {
-            f.speed > 22 -> 15.0 // motorway: see further ahead
-            f.speed > 14 -> 16.0
-            else -> 17.0
+        val now = SystemClock.elapsedRealtime()
+        val fresh = f != cam.last // else only the overview started or ended
+        val dt = if (cam.fixAt == 0L) 1.0 else (now - cam.fixAt) / 1000.0
+        if (fresh) {
+            cam.last = f
+            cam.fixAt = now
         }
-        // the car in the lower third, so more of the road ahead is visible
-        val top = mapView.height * 0.45
-        val cam = CameraPosition.Builder().target(LatLng(f.at.lat, f.at.lon)).bearing(f.bearing).tilt(50.0).zoom(zoom)
-            .padding(0.0, top, 0.0, 0.0).build()
-        mapView.getMapAsync { it.animateCamera(CameraUpdateFactory.newCameraPosition(cam), 900) }
+        mapView.getMapAsync { map ->
+            if (!cam.listening) {
+                cam.listening = true
+                listenToGestures(map, cam)
+            }
+            val w = mapView.width.toFloat()
+            val h = mapView.height.toFloat()
+            // the car low on the map, so it shows the road ahead; the target sits in the middle of the padded area
+            val carY = minOf(h * CAR_Y, h - carClear)
+            val top = (2 * carY - h).toDouble().coerceAtLeast(0.0)
+            val now0 = map.cameraPosition
+            if (fresh) {
+                // how far ahead the map shows now, where the look-ahead should end (only in the driving view)
+                val pad = now0.padding
+                if (cam.locked && abs(now0.tilt - TILT) < 0.5 && pad != null && abs(pad[1] - top) < 2 && h > 0) {
+                    val car = map.projection.fromScreenLocation(PointF(w / 2, carY))
+                    val ahead = map.projection.fromScreenLocation(PointF(w / 2, h * AHEAD_Y))
+                    cam.zoom.measured(now0.zoom, Format.metres(LatLon(car.latitude, car.longitude), LatLon(ahead.latitude, ahead.longitude)))
+                }
+                cam.zoom.update(f.speed, dt, f.next, f.toNext)
+                if (now < cam.zoomUntil) cam.zoom.set(now0.zoom) // the user's zoom, kept for a while
+                if (BuildConfig.DEBUG) {
+                    Log.d("AutoZoom", "v=%.1f vs=%.1f D=%.0f next=%d toNext=%.0f zt=%.2f z=%.2f cam=%.2f".format(
+                        java.util.Locale.ROOT, f.speed, cam.zoom.speed, cam.zoom.lookAhead, f.next,
+                        f.toNext.coerceAtMost(99999.0), cam.zoom.target, cam.zoom.zoom, now0.zoom))
+                }
+            }
+            if (overview != null || now < cam.panUntil || cam.gesture) {
+                cam.locked = false
+                cam.style?.let { showCar(it, f.at, f.bearing) }
+                return@getMapAsync
+            }
+            val pos = CameraPosition.Builder().target(LatLng(f.at.lat, f.at.lon)).bearing(f.view).tilt(TILT)
+                .zoom(cam.zoom.zoom).padding(0.0, top, 0.0, 0.0).build()
+            if (cam.locked) {
+                // linear, as long as fixes come, so the camera glides on without a pulse each second
+                val ms = (dt * 1000 + 100).toInt().coerceIn(300, 2500)
+                map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), ms, false)
+            } else {
+                // back to the car (start, after the overview or the user moving the map): one eased move
+                cam.style?.let { showCar(it, f.at, f.view) }
+                map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 1000, true, object : MapLibreMap.CancelableCallback {
+                    override fun onCancel() {}
+                    override fun onFinish() {
+                        if (!cam.gesture && SystemClock.elapsedRealtime() >= cam.panUntil) cam.locked = true
+                    }
+                })
+            }
+        }
     }
 
     Box(modifier) {
@@ -220,6 +306,65 @@ fun RouteMap(
 }
 
 private const val ROUTE = "route"
+/** The driving view: tilt, the car's height on the map (share from the top) and where the look-ahead ends. */
+private const val TILT = 50.0
+private const val CAR_Y = 0.78f
+private const val AHEAD_Y = 0.3f
+/** After the user zooms or moves the map: keep the zoom / stop following this long. */
+private const val PAUSE_MS = 15_000L
+
+private fun showCar(st: Style, at: LatLon, bearing: Double) {
+    st.getSourceAs<GeoJsonSource>(ME)?.setGeoJson(pointJson(at))
+    st.getLayerAs<SymbolLayer>(ME)?.setProperties(iconRotate(bearing.toFloat()))
+}
+
+/**
+ * The user's gestures while driving: a pinch (or double tap) keeps the user's zoom for [PAUSE_MS] while the map
+ * follows on; moving the map with one finger stops following for as long. While the camera is on the car, the arrow
+ * is drawn at the camera's target, so it moves with the camera between fixes.
+ */
+private fun listenToGestures(map: MapLibreMap, cam: Cam) {
+    map.addOnCameraMoveStartedListener { reason ->
+        if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+            cam.locked = false
+            cam.zoomUntil = SystemClock.elapsedRealtime() + PAUSE_MS
+            cam.last?.let { f -> cam.style?.let { showCar(it, f.at, f.bearing) } }
+        }
+    }
+    map.addOnScaleListener(object : MapLibreMap.OnScaleListener {
+        override fun onScaleBegin(d: StandardScaleGestureDetector) {
+            cam.gesture = true
+            cam.locked = false
+            cam.zoomUntil = SystemClock.elapsedRealtime() + PAUSE_MS
+        }
+        override fun onScale(d: StandardScaleGestureDetector) {}
+        override fun onScaleEnd(d: StandardScaleGestureDetector) {
+            cam.gesture = false
+            cam.zoomUntil = SystemClock.elapsedRealtime() + PAUSE_MS
+        }
+    })
+    map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+        override fun onMoveBegin(d: MoveGestureDetector) {
+            cam.gesture = true
+            cam.locked = false
+            // two fingers: part of a pinch, the map follows on at the user's zoom
+            if (d.pointersCount < 2) cam.panUntil = SystemClock.elapsedRealtime() + PAUSE_MS
+        }
+        override fun onMove(d: MoveGestureDetector) {}
+        override fun onMoveEnd(d: MoveGestureDetector) {
+            cam.gesture = false
+            if (cam.panUntil > SystemClock.elapsedRealtime()) cam.panUntil = SystemClock.elapsedRealtime() + PAUSE_MS
+        }
+    })
+    map.addOnCameraMoveListener {
+        if (!cam.locked) return@addOnCameraMoveListener
+        val st = cam.style ?: return@addOnCameraMoveListener
+        val p = map.cameraPosition
+        val t = p.target ?: return@addOnCameraMoveListener
+        // the arrow along the camera's direction: on the car's spot, pointing up the screen
+        showCar(st, LatLon(t.latitude, t.longitude), p.bearing)
+    }
+}
 private const val DEST = "dest"
 private const val JAMS = "jams"
 private const val ME = "me"
