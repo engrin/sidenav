@@ -323,11 +323,19 @@ private fun StepsScreen(n: NavUi, onBack: () -> Unit) {
                 val arrive = from + i == n.route.steps.lastIndex
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ManeuverIcon(step, arrive, Modifier.size(32.dp))
-                    Text(
-                        if (arrive) "Ziel " + Format.side(n.route.arriveSide) else step.text,
-                        Modifier.weight(1f).padding(horizontal = 14.dp), fontSize = 17.sp,
-                        color = if (arrive) C.side else C.text,
-                    )
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(
+                            if (arrive) "Ziel " + Format.side(n.route.arriveSide) else step.text,
+                            fontSize = 17.sp, color = if (arrive) C.side else C.text,
+                        )
+                        val refs = signRefs(step)
+                        if (!arrive && (step.exitRef != null || refs.isNotEmpty())) {
+                            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                step.exitRef?.let { SignBadge(it, motorway = true, small = true) }
+                                refs.forEach { SignBadge(it, small = true) }
+                            }
+                        }
+                    }
                     Text(Format.distance((step.atM - along).coerceAtLeast(0.0)), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = C.muted)
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(C.raised))
@@ -396,11 +404,23 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?, speed:
             ManeuverIcon(step, arrive, Modifier.size(64.dp))
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Text(Format.distance(toNext), fontSize = 44.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp)
-                Text(
-                    if (arrive) "Ziel " + Format.side(n.route.arriveSide) else roadLabel(step.road),
-                    fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = if (arrive) C.side else C.text,
-                )
+                val refs = signRefs(step)
+                val signed = !arrive && (step.destinations.isNotEmpty() || refs.isNotEmpty())
+                if (!arrive && (step.exitRef != null || step.junction != null)) {
+                    Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        step.exitRef?.let { SignBadge(it, motorway = true) }
+                        step.junction?.let { Text(it, fontSize = 17.sp, color = BannerText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                // a ramp's label ("Richtung A 96") gives way to its signs; a road's name stays, the signs below it
+                if (!signed || !step.road.startsWith("→ ")) {
+                    Text(
+                        if (arrive) "Ziel " + Format.side(n.route.arriveSide) else roadLabel(step.road),
+                        fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = if (arrive) C.side else C.text,
+                    )
+                }
+                if (signed) Destinations(step, refs, if (step.road.startsWith("→ ")) 21 else 18)
             }
         }
         val lanes = step.lanes
@@ -422,6 +442,39 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?, speed:
                     fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/**
+ * A road number or exit number as on the signs: white on motorway blue for motorways ("A 99", exit "26"), light on
+ * dark for other roads ("B 2").
+ */
+@Composable
+private fun SignBadge(text: String, motorway: Boolean = text.startsWith("A "), small: Boolean = false) {
+    val shape = RoundedCornerShape(5.dp)
+    Text(
+        text,
+        Modifier.background(if (motorway) C.signBlue else C.raised, shape).border(1.5.dp, if (motorway) Color.White else C.muted, shape)
+            .padding(horizontal = if (small) 5.dp else 7.dp, vertical = 1.dp),
+        color = Color.White, fontSize = if (small) 14.sp else 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+    )
+}
+
+/** The signposted road numbers worth a badge: not the one the road's name already shows ("Garmischer Straße (B 2R)"). */
+private fun signRefs(step: Step): List<String> =
+    if (step.road.startsWith("→ ")) step.destinationRefs.take(2) else step.destinationRefs.filter { it !in step.road }.take(2)
+
+/** The signposted road numbers and destinations of a step: "[A 99] Nürnberg / Stuttgart / München-West". */
+@Composable
+private fun Destinations(step: Step, refs: List<String>, size: Int) {
+    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        refs.forEach { SignBadge(it) }
+        if (step.destinations.isNotEmpty()) {
+            Text(
+                step.destinations.take(3).joinToString(" / "), Modifier.weight(1f, fill = false),
+                fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = (size + 3).sp,
+            )
         }
     }
 }

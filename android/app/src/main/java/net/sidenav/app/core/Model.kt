@@ -56,6 +56,14 @@ data class Step(
     val lanes: List<Lane>? = null,
     /** Lane advice spoken with the announcement before the manoeuvre ("die linke Spur benutzen"); empty without. */
     val sayLanes: String = "",
+    /** Motorway exit number ("26") on exits and at interchanges; null without (or from older maps). */
+    val exitRef: String? = null,
+    /** The junction's name ("Landsberg-Ost", "Dreieck München-Süd-West"). */
+    val junction: String? = null,
+    /** Signposted destinations of the way taken ("Lindau", "Memmingen"). */
+    val destinations: List<String> = emptyList(),
+    /** Signposted road numbers ("A 99"). */
+    val destinationRefs: List<String> = emptyList(),
 )
 
 /**
@@ -193,7 +201,13 @@ object Json {
         sayShort = o.optString("say_short"),
         lanes = o.optJSONArray("lanes")?.let { a -> (0 until a.length()).map { lane(a.getJSONObject(it)) } },
         sayLanes = o.optString("say_lanes"),
+        exitRef = o.optString("exit_ref").ifEmpty { null },
+        junction = o.optString("junction").ifEmpty { null },
+        destinations = strings(o.optJSONArray("destinations")),
+        destinationRefs = strings(o.optJSONArray("destination_refs")),
     )
+
+    private fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
 
     private fun lane(o: JSONObject): Lane {
         val d = o.getJSONArray("dirs")

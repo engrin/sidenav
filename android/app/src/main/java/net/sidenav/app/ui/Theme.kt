@@ -23,6 +23,8 @@ object C {
     val side = Color(0xFFFFB020)
     val onSide = Color(0xFF1A1200)
     val error = Color(0xFFFF8A7A)
+    /** Motorway signs (exit number, "A 99"): white on blue as on German signs, the blue a little darker for the night. */
+    val signBlue = Color(0xFF1C5BB0)
 }
 
 @Composable
