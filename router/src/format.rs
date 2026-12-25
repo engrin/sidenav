@@ -14,7 +14,11 @@ use std::path::Path;
 pub const MAGIC: &[u8; 8] = b"SIDENAV\0";
 /// 6: `EdgeInfo::destination` (bit 26 of the edge info), the lane sections (`S_LANE_*`) and the postcode sections
 /// (`S_POST_*`); a format-5 file lacks them and is refused, not misread.
-pub const VERSION: u32 = 6;
+/// 7: signposts, the motorway junctions (`S_JUNC_*`: exit number and name) and the ways' destination tags
+/// (`S_SIGN_*`). A format-6 file is still read, as one without signposts (its first [`NSEC_6`] sections are the same).
+pub const VERSION: u32 = 7;
+/// The sections of a format-6 file.
+pub const NSEC_6: usize = 30;
 const HEADER: usize = 64;
 
 pub const S_NODE_LAT: usize = 0; // i32[n] degrees * 1e7
@@ -47,7 +51,17 @@ pub const S_POST_CODE: usize = 26; // u32[k] index into names: the postcode, sor
 pub const S_POST_TOWN: usize = 27; // u32[k] index into names: the town (`addr:city`)
 pub const S_POST_LAT: usize = 28; // i32[k] the mean of the town's address nodes with that postcode
 pub const S_POST_LON: usize = 29; // i32[k]
-pub const NSEC: usize = 30;
+pub const S_JUNC_NODE: usize = 30; // u32[j] graph nodes tagged highway=motorway_junction, sorted
+pub const S_JUNC_REF: usize = 31; // u32[j] index into names: the exit number (`ref`)
+pub const S_JUNC_NAME: usize = 32; // u32[j] index into names: the junction's name
+pub const S_SIGN_DEDGE: usize = 33; // u32[s] directed edges of motorway, trunk and ramp ways with signpost tags, sorted
+pub const S_SIGN_DEST: usize = 34; // u32[s] index into names: `destination` ("Lindau;Memmingen")
+pub const S_SIGN_REF: usize = 35; // u32[s] `destination:ref` ("A 96")
+pub const S_SIGN_SYMBOL: usize = 36; // u32[s] `destination:symbol` ("airport;none")
+pub const S_SIGN_JREF: usize = 37; // u32[s] `junction:ref`: the exit number on the ramp
+pub const S_SIGN_LANES: usize = 38; // u32[s] `destination:lanes` ("München|München|Lindau;Memmingen")
+pub const S_SIGN_REF_LANES: usize = 39; // u32[s] `destination:ref:lanes` ("A 96|A 96|A 99")
+pub const NSEC: usize = 40;
 
 /// `S_LANE_PAT` bit: only the number of lanes is known (`lanes`), no `turn:lanes` arrows.
 pub const NO_ARROWS: u32 = 1 << 31;
@@ -177,6 +191,18 @@ impl EdgeInfo {
     }
 }
 
+/// The signpost tags of a way in one driving direction, as in OSM ("" = not tagged): lists are `;`-separated,
+/// lanes `|`-separated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sign<'a> {
+    pub destination: &'a str,
+    pub dest_ref: &'a str,
+    pub symbol: &'a str,
+    pub junction_ref: &'a str,
+    pub lanes: &'a str,
+    pub ref_lanes: &'a str,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct GridSpec {
     pub min_lat: i32,
@@ -278,16 +304,18 @@ impl Graph {
         let file = File::open(path)?;
         // Safety: the file is treated as read-only; the format is only ever replaced, never edited in place.
         let map = unsafe { Mmap::map(&file)? };
-        if map.len() < HEADER + NSEC * 16 || &map[..8] != MAGIC {
+        if map.len() < HEADER + NSEC_6 * 16 || &map[..8] != MAGIC {
             return Err(Box::new(FormatError(format!("{} is not a SideNav routing file", path.display()))));
         }
         let version = rd_u32(&map, 8);
-        if version != VERSION {
-            return Err(Box::new(FormatError(format!("format version {version}, this build reads {VERSION}"))));
-        }
+        let want = match version {
+            VERSION => NSEC,
+            6 => NSEC_6,
+            _ => return Err(Box::new(FormatError(format!("format version {version}, this build reads {VERSION} and 6")))),
+        };
         let nsec = rd_u32(&map, 12) as usize;
-        if nsec != NSEC {
-            return Err(Box::new(FormatError(format!("{nsec} sections, expected {NSEC}"))));
+        if nsec != want || map.len() < HEADER + nsec * 16 {
+            return Err(Box::new(FormatError(format!("{nsec} sections, expected {want}"))));
         }
         let grid = GridSpec {
             min_lat: rd_u32(&map, 16) as i32,
@@ -296,8 +324,9 @@ impl Graph {
             nx: rd_u32(&map, 28),
             ny: rd_u32(&map, 32),
         };
+        // sections a format-6 file lacks stay empty (offset 0 is 8-aligned, length 0)
         let mut sec = [(0usize, 0usize); NSEC];
-        for (i, s) in sec.iter_mut().enumerate() {
+        for (i, s) in sec.iter_mut().enumerate().take(nsec) {
             let o = rd_u64(&map, HEADER + i * 16) as usize;
             let l = rd_u64(&map, HEADER + i * 16 + 8) as usize;
             if o % 8 != 0 || o + l > map.len() {
@@ -485,6 +514,28 @@ impl Graph {
         let k = (p & !NO_ARROWS) as usize;
         let f = self.u32s(S_LANE_FIRST);
         Some((&self.u32s(S_LANE_MASK)[f[k] as usize..f[k + 1] as usize], p & NO_ARROWS == 0))
+    }
+
+    /// The exit number and name of a motorway junction node (`highway=motorway_junction`, `ref`, `name`); "" when
+    /// not tagged.
+    pub fn junction(&self, n: u32) -> Option<(&str, &str)> {
+        let i = self.u32s(S_JUNC_NODE).binary_search(&n).ok()?;
+        Some((self.name(self.u32s(S_JUNC_REF)[i]), self.name(self.u32s(S_JUNC_NAME)[i])))
+    }
+
+    /// The signpost tags of the way directed edge `d` belongs to, in its driving direction (motorways, trunk roads
+    /// and ramps only).
+    pub fn sign(&self, d: u32) -> Option<Sign<'_>> {
+        let i = self.u32s(S_SIGN_DEDGE).binary_search(&d).ok()?;
+        let f = |s: usize| self.name(self.u32s(s)[i]);
+        Some(Sign {
+            destination: f(S_SIGN_DEST),
+            dest_ref: f(S_SIGN_REF),
+            symbol: f(S_SIGN_SYMBOL),
+            junction_ref: f(S_SIGN_JREF),
+            lanes: f(S_SIGN_LANES),
+            ref_lanes: f(S_SIGN_REF_LANES),
+        })
     }
 
     pub fn control_count(&self) -> usize {

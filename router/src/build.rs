@@ -34,6 +34,8 @@ struct WayRec {
     attr: WayAttr,
     /// lane pattern (`LanePatterns`, with `NO_ARROWS`) forward and backward; u32::MAX = none
     lanes: [u32; 2],
+    /// signpost tags (index into the sign list) forward and backward; u32::MAX = none
+    signs: [u32; 2],
     name: u32,
     refn: u32,
     first: usize,
@@ -102,6 +104,9 @@ pub struct BuildStats {
     pub lane_patterns: usize,
     /// (postcode, town) pairs from the address nodes
     pub postcodes: usize,
+    /// motorway junction nodes in the graph, and directed edges with signpost tags
+    pub junctions: usize,
+    pub sign_dedges: usize,
 }
 
 fn parse_maxspeed(v: &str) -> Option<f64> {
@@ -266,6 +271,21 @@ fn way_lanes(t: &HashMap<&str, &str>, fwd: bool, oneway: bool) -> Option<(Vec<u3
     (n >= 2 && n <= 16).then(|| (vec![0; n], false))
 }
 
+/// The signpost keys stored per directed edge, in the order of the `S_SIGN_*` sections after `S_SIGN_DEDGE`.
+const SIGN_KEYS: [&str; 6] =
+    ["destination", "destination:ref", "destination:symbol", "junction:ref", "destination:lanes", "destination:ref:lanes"];
+
+/// The signpost tags of a way in one driving direction (`fwd`: along the way): `KEY:forward|backward`, or the plain
+/// key on a one-way way and, on a two-way way, forward (as the wiki reads it). None without any.
+fn way_sign(t: &HashMap<&str, &str>, fwd: bool, oneway: bool, names: &mut Names) -> Option<[u32; 6]> {
+    let dir = if fwd { ":forward" } else { ":backward" };
+    let v = SIGN_KEYS.map(|k| {
+        let v = t.get(format!("{k}{dir}").as_str()).or(if oneway || fwd { t.get(k) } else { None });
+        names.get(v.map_or("", |v| v.trim()))
+    });
+    v.iter().any(|&x| x != 0).then_some(v)
+}
+
 /// Lane patterns, each stored once (`S_LANE_FIRST`, `S_LANE_MASK`).
 struct LanePatterns {
     index: HashMap<Vec<u32>, u32>,
@@ -423,6 +443,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     let mut restrictions: Vec<Restriction> = Vec::new();
     let mut names = Names::new();
     let mut pats = LanePatterns { index: HashMap::new(), first: vec![0], masks: Vec::new() };
+    let mut signs: Vec<[u32; 6]> = Vec::new();
     ElementReader::from_path(pbf)?.for_each(|el| match el {
         Element::Way(w) => {
             let tags: HashMap<&str, &str> = w.tags().collect();
@@ -440,7 +461,20 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                     if f { pats.get(way_lanes(&tags, true, !b)) } else { u32::MAX },
                     if b { pats.get(way_lanes(&tags, false, !f)) } else { u32::MAX },
                 ];
-                ways.push(WayRec { id: w.id(), attr, lanes, name, refn, first, last: refs.len() });
+                let mut sign = |dir: bool, oneway: bool| {
+                    if !(attr.link || attr.class <= class::TRUNK) {
+                        return u32::MAX;
+                    }
+                    match way_sign(&tags, dir, oneway, &mut names) {
+                        Some(v) => {
+                            signs.push(v);
+                            signs.len() as u32 - 1
+                        }
+                        None => u32::MAX,
+                    }
+                };
+                let signs = [if f { sign(true, !b) } else { u32::MAX }, if b { sign(false, !f) } else { u32::MAX }];
+                ways.push(WayRec { id: w.id(), attr, lanes, signs, name, refn, first, last: refs.len() });
             }
         }
         Element::Relation(r) => {
@@ -477,6 +511,20 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     // ---- pass 2: coordinates
     let mut coord: Vec<(i32, i32)> = vec![(i32::MIN, i32::MIN); ids.len()];
     let mut node_ctrl: HashMap<usize, (Control, CtrlDir)> = HashMap::new();
+    // motorway junction nodes: (exit number, name)
+    let mut node_junc: HashMap<usize, (String, String)> = HashMap::new();
+    let junction = |tags: &mut dyn Iterator<Item = (&str, &str)>| {
+        let (mut is, mut r, mut name) = (false, "", "");
+        for (k, v) in tags {
+            match k {
+                "highway" => is = v == "motorway_junction",
+                "ref" => r = v,
+                "name" => name = v,
+                _ => {}
+            }
+        }
+        (is && !(r.is_empty() && name.is_empty())).then(|| (r.trim().to_string(), name.trim().to_string()))
+    };
     // address nodes by (postcode, town): count and sum of coordinates, for the postcode search
     let mut post: HashMap<(String, String), (i64, i64, i64)> = HashMap::new();
     let mut add_post = |tags: &mut dyn Iterator<Item = (&str, &str)>, lat: i32, lon: i32| {
@@ -500,6 +548,9 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                 if let Some(c) = node_control(n.tags()) {
                     node_ctrl.insert(i, c);
                 }
+                if let Some(j) = junction(&mut n.tags()) {
+                    node_junc.insert(i, j);
+                }
             }
             add_post(&mut n.tags(), n.decimicro_lat(), n.decimicro_lon());
         }
@@ -508,6 +559,9 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                 coord[i] = (n.decimicro_lat(), n.decimicro_lon());
                 if let Some(c) = node_control(n.tags()) {
                     node_ctrl.insert(i, c);
+                }
+                if let Some(j) = junction(&mut n.tags()) {
+                    node_junc.insert(i, j);
                 }
             }
             add_post(&mut n.tags(), n.decimicro_lat(), n.decimicro_lon());
@@ -527,6 +581,13 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
         }
     }
     let n = node_lat.len();
+    let mut junc: Vec<(u32, u32, u32)> = node_junc
+        .iter()
+        .filter(|(&i, _)| gid[i] != u32::MAX)
+        .map(|(&i, (r, name))| (gid[i], names.get(r), names.get(name)))
+        .collect();
+    junc.sort_unstable();
+    drop(node_junc);
 
     // ---- edges: split ways at graph nodes
     let mut e_from = Vec::new();
@@ -538,6 +599,7 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     let mut e_ref = Vec::new();
     let mut e_way = Vec::new();
     let mut e_lanes: Vec<(u32, u32)> = Vec::new(); // (directed edge, lane pattern)
+    let mut e_signs: Vec<(u32, u32)> = Vec::new(); // (directed edge, index into signs)
     let mut geom_first = vec![0u32];
     let (mut geom_lat, mut geom_lon) = (Vec::new(), Vec::new());
     let mut pending: Vec<(i32, i32)> = Vec::new();
@@ -599,6 +661,9 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
                         for d in 0..2 {
                             if w.lanes[d] != u32::MAX {
                                 e_lanes.push((e * 2 + d as u32, w.lanes[d]));
+                            }
+                            if w.signs[d] != u32::MAX {
+                                e_signs.push((e * 2 + d as u32, w.signs[d]));
                             }
                         }
                         for &(at, kind, dir) in &pending_ctrl {
@@ -881,6 +946,13 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
     s.set_u32(S_POST_TOWN, &post_town);
     s.set_i32(S_POST_LAT, &post_lat);
     s.set_i32(S_POST_LON, &post_lon);
+    s.set_u32(S_JUNC_NODE, &junc.iter().map(|j| j.0).collect::<Vec<_>>());
+    s.set_u32(S_JUNC_REF, &junc.iter().map(|j| j.1).collect::<Vec<_>>());
+    s.set_u32(S_JUNC_NAME, &junc.iter().map(|j| j.2).collect::<Vec<_>>());
+    s.set_u32(S_SIGN_DEDGE, &e_signs.iter().map(|x| x.0).collect::<Vec<_>>());
+    for (k, sec) in [S_SIGN_DEST, S_SIGN_REF, S_SIGN_SYMBOL, S_SIGN_JREF, S_SIGN_LANES, S_SIGN_REF_LANES].into_iter().enumerate() {
+        s.set_u32(sec, &e_signs.iter().map(|x| signs[x.1 as usize][k]).collect::<Vec<_>>());
+    }
     s.write(out, grid)?;
     log(&format!("wrote {} ({:.1?})", out.display(), t0.elapsed()));
 
@@ -895,6 +967,8 @@ pub fn build(pbf: &Path, out: &Path, log: &mut dyn FnMut(&str)) -> Result<BuildS
         lane_dedges: e_lanes.iter().filter(|l| l.1 & NO_ARROWS == 0).count(),
         lane_patterns: pats.first.len() - 1,
         postcodes: post.len(),
+        junctions: junc.len(),
+        sign_dedges: e_signs.len(),
     })
 }
 
@@ -976,6 +1050,25 @@ mod tests {
         assert_eq!(l(&[("lanes", "3")], true, false), None);
         assert_eq!(l(&[("lanes", "3"), ("lanes:forward", "2")], true, false), Some((vec![0, 0], false)));
         assert_eq!(l(&[("lanes", "1")], true, true), None);
+    }
+
+    #[test]
+    fn signpost_tags_per_direction() {
+        let mut names = Names::new();
+        let mut sign = |tags: &[(&str, &str)], fwd, oneway| {
+            way_sign(&tags.iter().copied().collect(), fwd, oneway, &mut names).map(|v| v.map(|i| names.list[i as usize].clone()))
+        };
+        let ramp = [("destination", "Lindau"), ("destination:ref", "A 96"), ("destination:symbol", "motorway")];
+        assert_eq!(sign(&ramp, true, true).unwrap()[..3], ["Lindau", "A 96", "motorway"]);
+        // a two-way road: the plain key is for the way's direction, :backward for the other one
+        let two_way = [("destination", "Starnberg"), ("destination:backward", "München")];
+        assert_eq!(sign(&two_way, true, false).unwrap()[0], "Starnberg");
+        assert_eq!(sign(&two_way, false, false).unwrap()[0], "München");
+        assert_eq!(sign(&[("destination", "Starnberg")], false, false), None);
+        let approach = [("destination:lanes", "Lindau|Lindau|Nürnberg"), ("destination:ref:lanes", "A 96|A 96|A 99")];
+        assert_eq!(sign(&approach, true, true).unwrap()[4..], ["Lindau|Lindau|Nürnberg", "A 96|A 96|A 99"]);
+        assert_eq!(sign(&[("junction:ref", "35")], true, true).unwrap()[3], "35");
+        assert_eq!(sign(&[("ref", "A 96")], true, true), None);
     }
 
     #[test]
