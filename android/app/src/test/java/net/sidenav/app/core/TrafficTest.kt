@@ -56,10 +56,11 @@ class TrafficTest {
     fun aNewJamOnTheRouteTriggersAReroute() {
         val old = event("old", 48.0, 11.01, 11.02)
         val fresh = event("new", 48.0, 11.03, 11.04)
-        assertTrue(Traffic.newOnRoute(listOf(old), listOf(old, fresh), route, 0.0))
-        assertFalse("known already", Traffic.newOnRoute(listOf(old), listOf(old), route, 0.0))
-        assertFalse("other carriageway", Traffic.newOnRoute(emptyList(), listOf(event("w", 48.0002, 11.04, 11.03)), route, 0.0))
-        assertTrue("a closure too", Traffic.newOnRoute(emptyList(), listOf(event("c", 48.0, 11.03, 11.04, jam = false)), route, 0.0))
-        assertFalse("passed", Traffic.newOnRoute(emptyList(), listOf(fresh), route, 3500.0))
+        assertEquals(fresh, Traffic.newOnRoute(listOf(old), listOf(old, fresh), route, 0.0))
+        assertNull("known already", Traffic.newOnRoute(listOf(old), listOf(old), route, 0.0))
+        assertNull("other carriageway", Traffic.newOnRoute(emptyList(), listOf(event("w", 48.0002, 11.04, 11.03)), route, 0.0))
+        val closure = event("c", 48.0, 11.03, 11.04, jam = false)
+        assertEquals("a closure too, before a jam", closure, Traffic.newOnRoute(emptyList(), listOf(fresh, closure), route, 0.0))
+        assertNull("passed", Traffic.newOnRoute(emptyList(), listOf(fresh), route, 3500.0))
     }
 }

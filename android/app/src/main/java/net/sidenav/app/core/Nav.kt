@@ -40,9 +40,11 @@ data class NavState(
  * ≈20 s before (with the lane advice, [Step.sayLanes]), "Jetzt …" ≈5 s before, "Danach …" when the next manoeuvre follows within 10 s, the destination side
  * ≈20 s before arriving, and the arrival. Plain Kotlin, no Android: the unit tests drive it.
  *
- * [announceStart]: speak the departure ("Fahren Sie Richtung …") on the first fix; false after a new route.
+ * [announceStart]: speak the departure ("Fahren Sie Richtung …") on the first fix. [intro]: said in front of the first
+ * fix's speech ("Route wurde neu berechnet.", [Reroute]). [before]: the navigator this one replaces; the steps both
+ * routes share (same phrase, same distance to the destination) keep their announcement stages, so none is said twice.
  */
-class Navigator(val route: Route, announceStart: Boolean = true) {
+class Navigator(val route: Route, announceStart: Boolean = true, private var intro: String? = null, before: Navigator? = null) {
     private val pts = route.geometry
     /** Metres from the start to each point of the geometry. */
     private val cum = DoubleArray(pts.size)
@@ -61,6 +63,15 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
 
     init {
         for (i in 1 until pts.size) cum[i] = cum[i - 1] + Format.metres(pts[i - 1], pts[i])
+        if (before != null) for (i in 1 until route.steps.size) {
+            val s = route.steps[i]
+            val j = before.route.steps.indices.firstOrNull {
+                val o = before.route.steps[it]
+                it > 0 && o.say == s.say && o.kind == s.kind &&
+                    abs((before.route.distanceM - o.atM) - (route.distanceM - s.atM)) < SAME_STEP_M
+            }
+            if (j != null) said[i] = before.said[j]
+        }
     }
 
     private val total = if (pts.isEmpty()) 0.0 else cum.last()
@@ -126,6 +137,10 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
             }
         }
         if (!off && !arrived) announce(next, toNext, v)?.let { speech += it }
+        intro?.let {
+            intro = null
+            if (speech.isEmpty()) speech += it else speech[0] = it + " " + speech[0]
+        }
 
         val remaining = max(0.0, total - along)
         val state = NavState(
@@ -239,6 +254,8 @@ class Navigator(val route: Route, announceStart: Boolean = true) {
         const val NEAR_S = 20.0
         const val NOW_S = 5.0
         const val DANACH_S = 10.0
+        /** Steps of an old and a new route this close in distance to the destination are the same step. */
+        const val SAME_STEP_M = 30.0
         /** Below this, timing uses it anyway (slow in a queue, about to speed up again). */
         const val MIN_SPEED = 8.0
         /** Timing when GPS gives no speed: town speed, 50 km/h. */

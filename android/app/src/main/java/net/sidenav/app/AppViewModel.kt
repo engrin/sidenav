@@ -11,6 +11,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,8 @@ import net.sidenav.app.core.Optimize
 import net.sidenav.app.core.OverSpeed
 import net.sidenav.app.core.Place
 import net.sidenav.app.core.Region
+import net.sidenav.app.core.Reroute
+import net.sidenav.app.core.RerouteCause
 import net.sidenav.app.core.RouteRequest
 import net.sidenav.app.core.RouteResult
 import net.sidenav.app.core.Saved
@@ -157,6 +160,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastFixAt = 0L
     private var lastMoveAt = 0L // last fix or coasting step
     private var lastReroute = 0L
+    private var lastRerouteSaid = 0L // when "Route wurde neu berechnet" was last said
     private var lastFix: Fix? = null
     private var townAt: LatLon? = null // where the town was last looked up
     private var townJob: Job? = null
@@ -378,7 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             navJobs = emptyList()
             NavService.stop(getApplication())
         } else if (st.offRoute) {
-            reroute(f)
+            reroute(f, RerouteCause.OFF_ROUTE)
         }
     }
 
@@ -394,8 +398,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Off the route, or a new jam or closure on it: a new one from here, to the same destination and side. */
-    private fun reroute(f: Fix) {
+    /**
+     * Off the route, or a new jam or closure on it: a new one from here, to the same destination and side. A route
+     * that differs from the old one is announced ([Reroute.intro], then its first instruction); the same again is not.
+     */
+    private fun reroute(f: Fix, cause: RerouteCause) {
         val n = _nav.value ?: return
         val e = engine ?: return
         val now = System.currentTimeMillis()
@@ -409,7 +416,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_nav.value == null) return@launch
             if (r is RouteResult.Ok) {
-                navigator = Navigator(r.route, announceStart = false).also { it.sayLanes = _lanesOn.value }
+                val old = navigator
+                val intro = Reroute.intro(cause, n.route, n.state?.along ?: 0.0, r.route, System.currentTimeMillis() - lastRerouteSaid)
+                if (intro != null) lastRerouteSaid = System.currentTimeMillis()
+                if (BuildConfig.DEBUG) Log.d("Reroute", "cause=$cause intro=$intro")
+                navigator = Navigator(r.route, announceStart = intro != null, intro = intro, before = old).also { it.sayLanes = _lanesOn.value }
                 _nav.update { it?.copy(route = r.route, rerouting = false) }
             } else {
                 _nav.update { it?.copy(rerouting = false) }
@@ -464,7 +475,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val n = _nav.value ?: return
             val f = lastFix ?: continue
             // a played route keeps playing the old line: no new route there
-            if (!n.simulating && Traffic.newOnRoute(before, _traffic.value.events, n.route.geometry, n.state?.along ?: 0.0)) reroute(f)
+            if (n.simulating) continue
+            val e = Traffic.newOnRoute(before, _traffic.value.events, n.route.geometry, n.state?.along ?: 0.0) ?: continue
+            reroute(f, if (e.jam) RerouteCause.JAM else RerouteCause.CLOSURE)
         }
     }
 

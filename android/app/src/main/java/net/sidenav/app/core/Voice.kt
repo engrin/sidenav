@@ -7,8 +7,10 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import net.sidenav.app.BuildConfig
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -81,6 +83,7 @@ class Voice(context: Context) {
         val mode = if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         if (interrupt) pending.set(1)
         t.speak(text, mode, Bundle(), "say-${ids.incrementAndGet()}")
+        if (BuildConfig.DEBUG) Log.d("Voice", "queued: $text")
     }
 
     fun stop() {

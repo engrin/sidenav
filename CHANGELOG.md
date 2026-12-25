@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Driving: when a new route is in use, the voice says so once and goes straight on with its first instruction:
+  "Route wurde neu berechnet." after leaving the route, "Wegen Stau neue Route." or "Wegen Sperrung neue Route."
+  after a new jam or closure. A new route that is the same as the old one is not announced, an instruction already
+  given is not repeated, and off the route the sentence comes at most every 30 seconds.
+
 ## [0.14] - 2026-12-25
 
 ### Changed

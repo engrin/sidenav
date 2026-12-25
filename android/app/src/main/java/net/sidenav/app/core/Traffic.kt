@@ -138,10 +138,13 @@ object Traffic {
     fun jamsShown(events: List<TrafficEvent>, route: List<LatLon>, trafficS: Double): List<List<LatLon>> =
         if (trafficS < SHOWN_S) emptyList() else events.filter { it.jam && onRoute(it, route) }.map { it.line }
 
-    /** A jam or closure on the rest of the route that [before] did not have: time for a new route. */
-    fun newOnRoute(before: List<TrafficEvent>, now: List<TrafficEvent>, route: List<LatLon>, fromM: Double): Boolean {
+    /**
+     * A jam or closure on the rest of the route that [before] did not have (a closure first): time for a new route.
+     * Null when there is none.
+     */
+    fun newOnRoute(before: List<TrafficEvent>, now: List<TrafficEvent>, route: List<LatLon>, fromM: Double): TrafficEvent? {
         val old = before.map { it.id }.toSet()
-        return now.any { it.id !in old && onRoute(it, route, fromM) }
+        return now.filter { it.id !in old && onRoute(it, route, fromM) }.minByOrNull { if (it.jam) 1 else 0 }
     }
 
     /** Metres from [p] to the segment [a]–[b] and where along it (0…1) it is nearest (local flat projection). */
