@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15] - 2026-12-25
+
 ### Added
 
 - Driving: when a new route is in use, the voice says so once and goes straight on with its first instruction:
@@ -254,7 +256,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.14...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.15...HEAD
+[0.15]: https://github.com/engrin/sidenav/compare/v0.14...v0.15
 [0.14]: https://github.com/engrin/sidenav/compare/v0.13...v0.14
 [0.13]: https://github.com/engrin/sidenav/compare/v0.12...v0.13
 [0.12]: https://github.com/engrin/sidenav/compare/v0.11...v0.12
