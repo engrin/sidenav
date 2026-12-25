@@ -515,6 +515,19 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                     && near_ways.iter().any(|&o| to_other_motorway(g, o, g.edge_ref(b >> 1)))
                     && crate::lanes::branch_only_lanes(g, &path.dedges, i, r) > 0
             };
+            // Staying on the motorway (or trunk road) past an exit where one of its own lanes becomes the exit lane
+            // (A 96 west at Gilching-West: three lanes, turn:lanes none|none|slight_right, two go on): the driver
+            // has to leave that lane. Not where the exit lane was added before the exit (a deceleration lane, the
+            // lane from the previous entry), see `lanes::own_lane_ends`.
+            let lane_ends = |r: bool| {
+                ib.class <= class::TRUNK
+                    && !ib.link
+                    && !ia.link
+                    && ia.class == ib.class
+                    && near_ways.iter().all(|&o| g.info(o >> 1).link)
+                    && crate::lanes::branch_only_lanes(g, &path.dedges, i, r) > 0
+                    && crate::lanes::car_lanes(g, b).is_some_and(|nb| crate::lanes::own_lane_ends(g, &path.dedges, i, nb))
+            };
             // The street goes on, straightest, with all its lanes while a one-lane road branches off from an added
             // lane (München, Plinganserstraße north at the Mittlerer Ring: two lanes on, the one-lane B 11 leaves to
             // the right): no lane to pick, so no "keep left", even when the ref stays with the branch.
@@ -534,7 +547,8 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                     let io = g.info(o >> 1);
                     (io.link && !ib.link) || io.class > ib.class
                 })
-                && !branch_right.is_some_and(junction))
+                && !branch_right.is_some_and(junction)
+                && !branch_right.is_some_and(lane_ends))
                 || goes_on;
             if !near.is_empty() && !stays_on_main {
                 steps.push(mk(Kind::Fork, Some(keep), label, None, loc, at, bb, ba));

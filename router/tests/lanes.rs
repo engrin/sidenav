@@ -154,10 +154,18 @@ fn keeping_on_the_motorway_where_lanes_branch_off() {
     assert_eq!(strip(s), lanes(&[("through", true), ("through", true), ("slight_right", false), ("slight_right", false)]));
     assert_eq!(s.say_lanes, "die zwei linken Spuren benutzen");
 
-    // exits to towns and rest areas stay silent, also where a lane ends there: Germering-Süd (way 327070360,
-    // none|none|none|slight_right), the rest area Kreuzlinger Forst (way 289441720, the same), Gilching-West (way
-    // 103394452, none|none|slight_right, the A 96 goes on with two lanes)
-    for (lat, lon) in [(48.11812, 11.390658), (48.110309, 11.348559), (48.0930304, 11.2870373)] {
+    // Gilching-West (way 103394452, lanes=3, none|none|slight_right; the A 96 goes on with two lanes, way
+    // 289432078, and had three for kilometres before): the right lane of the A 96 becomes the exit lane, so the
+    // route keeps to the two left ones
+    let s = near(&r, 48.0930304, 11.2870373);
+    assert_eq!((s.kind, s.text.as_str()), (Kind::Fork, "Links halten, weiter auf A 96"));
+    assert_eq!(strip(s), lanes(&[("none", true), ("none", true), ("slight_right", false)]));
+    assert_eq!(s.say_lanes, "die zwei linken Spuren benutzen");
+
+    // exits to towns and rest areas whose exit lane is added before them stay silent: Germering-Süd (way
+    // 327070360, lanes=4, none|none|none|slight_right, three lanes before and after), the rest area Kreuzlinger
+    // Forst (way 289441720, the same)
+    for (lat, lon) in [(48.11812, 11.390658), (48.110309, 11.348559)] {
         assert!(r.steps.iter().all(|s| sidenav_router::geo::dist(s.location, P::new(lat, lon)) > 200.0));
     }
 }

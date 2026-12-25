@@ -66,6 +66,31 @@ pub(crate) fn branch_only_lanes(g: &Graph, path: &[u32], i: usize, right: bool) 
     }
 }
 
+/// Whether the road had more than `go_on` car lanes of its own before the end of `path[i]`, so one of them ends
+/// there (becomes an exit lane), rather than a lane added for the exit: a deceleration lane, or the lane of an
+/// entry running on to the exit (a few hundred metres to about 3 km; the Mittlerer Ring in München has many).
+/// Going back along the route on the road (its class, no ramps), every edge has more than `go_on` lanes mapped for
+/// at least [`OWN_LANES_M`]. False where the road had `go_on` lanes or fewer, has no lanes mapped, or the route
+/// joined it or started on it within that distance.
+pub(crate) fn own_lane_ends(g: &Graph, path: &[u32], i: usize, go_on: usize) -> bool {
+    let cls = g.info(path[i] >> 1).class;
+    let mut back = 0.0;
+    for &d in path[..=i].iter().rev() {
+        let info = g.info(d >> 1);
+        if info.link || info.class != cls || !car_lanes(g, d).is_some_and(|n| n > go_on) {
+            return false;
+        }
+        back += g.edge_len_m(d >> 1);
+        if back >= OWN_LANES_M {
+            return true;
+        }
+    }
+    false
+}
+
+/// See [`own_lane_ends`].
+const OWN_LANES_M: f64 = 4000.0;
+
 /// The number of car lanes at the end of directed edge `d`; None when not mapped (or a single lane without arrows).
 pub(crate) fn car_lanes(g: &Graph, d: u32) -> Option<usize> {
     g.lanes(d).map(|(masks, _)| masks.iter().filter(|&&m| m & lane::NO_CAR == 0).count())

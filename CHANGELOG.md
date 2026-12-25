@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after a new jam or closure. A new route that is the same as the old one is not announced, an instruction already
   given is not repeated, and off the route the sentence comes at most every 30 seconds.
 
+### Fixed
+
+- Lane advice where the motorway loses a lane at an exit: driving west on the A 96 at Gilching-West, where the
+  right one of the three lanes leads only to the exit and two go on, "Links halten, weiter auf A 96" now comes with
+  "die zwei linken Spuren". Exits whose exit lane is added before them (most exits and rest areas) stay silent.
+
 ## [0.14] - 2026-12-25
 
 ### Changed
