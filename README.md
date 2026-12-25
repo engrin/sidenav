@@ -58,6 +58,11 @@ export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-
 **For the app:** the app downloads ready-built regions itself (Karten screen). They are rebuilt daily, when Geofabrik has a new extract, by the
 `Maps` workflow and listed on the public page, https://engrin.github.io/sidenav/, together with the latest APK.
 The page and the map list the app reads (`maps/snr<N>.json`) are published by the `Site` workflow.
+Maps are published per `.snr` format on the release `maps-snr<N>` (N = `VERSION` in `router/src/format.rs`); an app
+downloads only maps of its own format. Format 7 (SideNav 0.16) adds signposts: motorway exit numbers and junction
+names (`highway=motorway_junction` `ref`/`name`) and the destinations of ramps and motorways (`destination`,
+`destination:ref`, `destination:symbol`, `destination:lanes`, `destination:ref:lanes`, `junction:ref`). The app still
+reads format-6 maps (without signposts) until the format-7 ones are downloaded.
 
 **For development:** extracts come from Geofabrik. Use a small region for development and the full country for real use:
 

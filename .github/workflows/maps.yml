@@ -29,7 +29,8 @@ env:
 
 jobs:
   # The regions to build: on schedule only those whose Geofabrik extract (Last-Modified, read with a HEAD request)
-  # has another date than the catalog; a manual run builds all of them.
+  # has another date than the catalog; a manual run builds all of them. A new .snr format has no release
+  # maps-snr<N> and so no catalog yet: then every region is built (the first run after the format bump is pushed).
   check:
     runs-on: ubuntu-24.04
     outputs:

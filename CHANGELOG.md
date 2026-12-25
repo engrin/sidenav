@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Driving: motorway exits come with their number, name and the destinations on the signs, on the card and spoken:
+  "In 1000 Metern Ausfahrt sechsundzwanzig, Landsberg-Ost", "Am Dreieck München-Süd-West links halten und auf der
+  A 96 Richtung Lindau und Memmingen bleiben", "Leicht rechts abbiegen auf die A 96 Richtung Lindau". The card shows
+  the exit number in a blue badge, the junction's name, road numbers such as "A 99" and the destinations ("Lindau /
+  Memmingen"); "Schritte der Route" lists them too. At most two destinations are spoken.
+
+### Changed
+
+- Maps have a new format (7) with the signposts. New maps are built by the Maps workflow after this release and
+  offered under "Karten" ("Aktualisieren"); until you download them, the maps you have keep working, without exit
+  numbers and destinations.
+
 ## [0.15] - 2026-12-25
 
 ### Added
