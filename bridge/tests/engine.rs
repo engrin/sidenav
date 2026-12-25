@@ -118,6 +118,21 @@ fn route_carries_the_street_names() {
 }
 
 #[test]
+fn route_carries_the_signposts() {
+    let Some(e) = engine() else { return };
+    // Plinganserstraße 134 → Landsberg am Lech, Hauptplatz: the exit Landsberg-Ost (26); steps without signposts
+    // carry none of the fields
+    let req = r#"{"from":[48.102804,11.5404511],"to":[48.049810,10.877640],"side":"any","target_street":"Hauptplatz","optimize":"time"}"#;
+    let r: Value = serde_json::from_str(&e.route(req)).unwrap();
+    let steps = r["route"]["steps"].as_array().unwrap();
+    let exit = steps.iter().find(|s| s["kind"] == "off_ramp").expect("exit");
+    assert_eq!((&exit["exit_ref"], &exit["junction"]), (&Value::from("26"), &Value::from("Landsberg-Ost")), "{exit}");
+    assert_eq!(exit["destinations"][0], "Landsberg am Lech-Ost");
+    let first = &steps[0];
+    assert!(first.get("exit_ref").is_none() && first.get("destinations").is_none(), "{first}");
+}
+
+#[test]
 fn a_postcode_alone_gives_its_towns() {
     let Some(e) = engine() else { return };
     let places: Value = serde_json::from_str(&e.search("86929", None, 5)).unwrap();

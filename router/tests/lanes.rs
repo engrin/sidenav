@@ -158,7 +158,7 @@ fn keeping_on_the_motorway_where_lanes_branch_off() {
     // 289432078, and had three for kilometres before): the right lane of the A 96 becomes the exit lane, so the
     // route keeps to the two left ones
     let s = near(&r, 48.0930304, 11.2870373);
-    assert_eq!((s.kind, s.text.as_str()), (Kind::Fork, "Links halten, weiter auf A 96"));
+    assert_eq!((s.kind, s.text.as_str()), (Kind::Fork, "Links halten, weiter auf A 96 Richtung Lindau, Memmingen, Wörthsee"));
     assert_eq!(strip(s), lanes(&[("none", true), ("none", true), ("slight_right", false)]));
     assert_eq!(s.say_lanes, "die zwei linken Spuren benutzen");
 

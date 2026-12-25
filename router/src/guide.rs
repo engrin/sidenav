@@ -90,6 +90,23 @@ pub struct Step {
     /// The lane advice to speak with the announcement before the manoeuvre ("die linke Spur benutzen", "beide
     /// Spuren"); empty without one.
     pub say_lanes: String,
+    /// Motorway exit number ("26"): the junction node's `ref`, else the ramp's `junction:ref`. On exits, and on
+    /// keep steps at a motorway interchange (Dreieck, Kreuz). See [`signposts`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_ref: Option<String>,
+    /// The junction's name ("Landsberg-Ost", "Dreieck München-Süd-West"), with [`Step::exit_ref`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub junction: Option<String>,
+    /// The signposted destinations of the way taken ("Lindau", "Memmingen"), from `destination` (or the approach's
+    /// `destination:lanes`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<String>,
+    /// The signposted road numbers ("A 99"), from `destination:ref`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub destination_refs: Vec<String>,
+    /// `destination:symbol` ("airport", "centre"), one per destination when mapped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub destination_symbols: Vec<String>,
     /// Number of lanes on the approach when the map knows it (0: not mapped), and whether they have arrows.
     #[serde(skip)]
     pub approach_lanes: u8,
@@ -204,6 +221,163 @@ fn to_other_motorway(g: &Graph, d: u32, own_ref: &str) -> bool {
     false
 }
 
+/// Signposts are looked for along the route this far from a junction, while no other way leaves (a ramp mapped in
+/// pieces, its tags on a later one), and back from it for the approach's `destination:lanes`.
+const SIGN_M: f64 = 500.0;
+
+/// Whether a junction's name is a motorway interchange ("Dreieck München-Süd-West", "Kreuz München-West",
+/// "Autobahndreieck …"): there one keeps to a motorway, no exit is taken.
+pub(crate) fn interchange(name: &str) -> bool {
+    let first = name.split(' ').next().unwrap_or("");
+    matches!(first, "Dreieck" | "Kreuz" | "Autobahndreieck" | "Autobahnkreuz" | "AD" | "AK")
+}
+
+/// The edges of `path` from index `j` on (forward) or back (`!forward`), while no other way joins or leaves, up to
+/// [`SIGN_M`].
+fn along(g: &Graph, path: &[u32], j: usize, forward: bool) -> Vec<u32> {
+    let mut v = vec![path[j]];
+    let mut m = g.edge_len_m(path[j] >> 1);
+    let mut k = j;
+    while m < SIGN_M {
+        let (next, node) = if forward {
+            if k + 1 >= path.len() { break }
+            (k + 1, g.d_head(path[k]))
+        } else {
+            if k == 0 { break }
+            (k - 1, g.d_tail(path[k]))
+        };
+        let (a, b) = if forward { (path[k], path[next]) } else { (path[next], path[k]) };
+        if g.out(node).iter().any(|&o| o != b && o != a ^ 1) {
+            break;
+        }
+        k = next;
+        v.push(path[k]);
+        m += g.edge_len_m(path[k] >> 1);
+    }
+    v
+}
+
+/// One of the junctions of a node tagged with several (`ref` and `name` lists): the interchange when `interchange_wanted`,
+/// else the first other one.
+fn pick_junction(r: &str, name: &str, interchange_wanted: bool) -> (String, String) {
+    let (rs, ns): (Vec<&str>, Vec<&str>) = (r.split(';').map(str::trim).collect(), name.split(';').map(str::trim).collect());
+    let k = if rs.len() == ns.len() { ns.iter().position(|n| interchange(n) == interchange_wanted).unwrap_or(0) } else { 0 };
+    (rs.get(k).or(rs.first()).unwrap_or(&"").to_string(), ns.get(k).or(ns.first()).unwrap_or(&"").to_string())
+}
+
+/// Whether a destination only repeats the junction's name: every word of "Landsberg-Ost" is in "Landsberg am
+/// Lech-Ost" (not repeated in the instruction).
+pub(crate) fn repeats(dest: &str, junction: &str) -> bool {
+    let words = |s: &str| s.split([' ', '-']).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    let (d, j) = (words(dest), words(junction));
+    !j.is_empty() && j.iter().all(|w| d.contains(w))
+}
+
+/// The destinations to put into words: without those that only repeat the junction's name or the road's own name
+/// ("Richtung Ungererstraße (St 2350)" needs no ", Ungererstraße").
+pub(crate) fn shown_destinations(st: &Step) -> impl Iterator<Item = &String> {
+    let junction = st.junction.as_deref().unwrap_or("");
+    let road = st.road.strip_prefix(TOWARD).unwrap_or(&st.road);
+    let name = road.rsplit_once(" (").map_or(road, |x| x.0);
+    st.destinations.iter().filter(move |d| !repeats(d, junction) && d.as_str() != name)
+}
+
+fn list(s: &str) -> Vec<String> {
+    s.split(';').map(str::trim).filter(|x| !x.is_empty() && *x != "none").map(String::from).collect()
+}
+
+/// "A99" → "A 99", as the refs are written elsewhere.
+fn spaced_ref(r: &str) -> String {
+    match r.find(|c: char| c.is_ascii_digit()) {
+        Some(i) if i > 0 && !r[..i].ends_with(' ') && r[..i].chars().all(|c| c.is_alphabetic()) => format!("{} {}", &r[..i], &r[i..]),
+        _ => r.to_string(),
+    }
+}
+
+/// Fills the signpost fields of the steps (exit number, junction name, destinations; [`Step::exit_ref`] and
+/// following) from the map's `motorway_junction` nodes and the ways' `destination*` tags: on exits, on forks and keep
+/// steps onto or along motorways and trunk roads, on turns onto a ramp and on the merge at its end. The tags of the
+/// way taken are used; without them the approach's `destination:lanes` for the lanes the step takes (its
+/// recommended lanes, else the lanes on its side).
+fn signposts(g: &Graph, path: &[u32], cum: &[f64], steps: &mut [Step]) {
+    for s in steps.iter_mut() {
+        let i = cum.partition_point(|&c| c < s.at_m - 0.01);
+        if i + 1 >= path.len() || (cum[i] - s.at_m).abs() > 0.01 {
+            continue;
+        }
+        let (a, b) = (path[i], path[i + 1]);
+        let (ia, ib) = (g.info(a >> 1), g.info(b >> 1));
+        let main = ib.link || ib.class <= class::TRUNK;
+        let wanted = match s.kind {
+            Kind::OffRamp => true,
+            Kind::Fork => main,
+            Kind::Turn | Kind::Continue => ib.link,
+            // the end of an entry ramp ("Auffahren auf A 96 Richtung Lindau"), not of one from another motorway or
+            // trunk road: its signs were for the exit
+            Kind::Merge => ia.link && path[..=i].iter().rev().find(|&&d| !g.info(d >> 1).link).is_some_and(|&d| g.info(d >> 1).class > class::TRUNK),
+            _ => false,
+        };
+        if !wanted {
+            continue;
+        }
+        // on a merge the ramp's signs, nearest first
+        let edges = if s.kind == Kind::Merge { along(g, path, i, false) } else { along(g, path, i + 1, true) };
+        let signs: Vec<_> = edges.iter().filter_map(|&d| g.sign(d)).collect();
+        let sign = signs.iter().find(|x| !x.destination.is_empty()).or(signs.iter().find(|x| !x.dest_ref.is_empty()));
+        if let Some(x) = sign {
+            s.destinations = list(x.destination);
+            s.destination_refs = list(x.dest_ref).iter().map(|r| spaced_ref(r)).collect();
+            s.destination_symbols = list(x.symbol);
+        } else if matches!(s.kind, Kind::Fork | Kind::OffRamp) {
+            // the approach's signs per lane: those over the lanes the step takes
+            let back = along(g, path, i, false);
+            if let Some(x) = back.iter().filter_map(|&d| g.sign(d)).find(|x| !x.lanes.is_empty()) {
+                let per: Vec<&str> = x.lanes.split('|').collect();
+                let refs: Vec<&str> = x.ref_lanes.split('|').collect();
+                let pick = |ok: &[bool]| -> Option<usize> {
+                    let idx: Vec<usize> = (0..per.len()).filter(|&k| ok[k]).collect();
+                    let first = *idx.first()?;
+                    idx.iter().all(|&k| per[k] == per[first]).then_some(first)
+                };
+                let by_lanes = s.lanes.as_ref().filter(|l| l.len() == per.len()).and_then(|l| pick(&l.iter().map(|x| x.ok).collect::<Vec<_>>()));
+                let left = matches!(s.modifier, Some(Modifier::SlightLeft | Modifier::Left | Modifier::SharpLeft));
+                let k = by_lanes.unwrap_or(if left { 0 } else { per.len() - 1 });
+                s.destinations = list(per[k]);
+                if refs.len() == per.len() {
+                    s.destination_refs = list(refs[k]).iter().map(|r| spaced_ref(r)).collect();
+                }
+            }
+        }
+        // the exit number: of the junction node, else the ramp's junction:ref; on a keep step only at an
+        // interchange (driving past an exit takes no exit)
+        if matches!(s.kind, Kind::OffRamp | Kind::Fork) && !ia.link {
+            // a node can be two junctions at once ("7;8", "München-Lochhausen;Kreuz München-West"): an exit to a town
+            // is the town's, a keep step or a ramp onto another motorway the interchange's
+            let to_motorway = s.kind == Kind::Fork || s.destination_refs.iter().any(|r| r.starts_with("A "));
+            let (mut r, mut name) = g.junction(g.d_head(a)).map(|(r, n)| pick_junction(r, n, to_motorway)).unwrap_or_default();
+            if r.is_empty() && ib.link {
+                r = edges.iter().filter_map(|&d| g.sign(d)).map(|x| x.junction_ref).find(|x| !x.is_empty()).unwrap_or("").to_string();
+            }
+            if s.kind == Kind::Fork && !ib.link && !interchange(&name) {
+                (r, name) = (String::new(), String::new());
+            }
+            s.exit_ref = (!r.is_empty()).then_some(r);
+            s.junction = (!name.is_empty()).then_some(name);
+        }
+    }
+    // a merge whose ramp has no destination near its end: the one of the turn onto that ramp
+    for k in 1..steps.len() {
+        let (head, tail) = steps.split_at_mut(k);
+        let (p, s) = (&head[k - 1], &mut tail[0]);
+        let entry = matches!(p.kind, Kind::Turn | Kind::Continue | Kind::Fork) && p.road.starts_with(TOWARD) && p.junction.is_none();
+        if s.kind == Kind::Merge && s.destinations.is_empty() && entry && !p.destinations.is_empty() {
+            s.destinations = p.destinations.clone();
+            s.destination_refs = p.destination_refs.clone();
+            s.destination_symbols = p.destination_symbols.clone();
+        }
+    }
+}
+
 fn road_label(g: &Graph, d: u32) -> String {
     let e = d >> 1;
     let (name, r) = (g.edge_name(e), g.edge_ref(e));
@@ -273,12 +447,27 @@ fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
     let uturn = m == Some(Uturn);
     // a ramp has no name of its own: it is described by the road it leads to ("Richtung A 96")
     let toward = road.strip_prefix(TOWARD);
-    let (on_de, on_en) = match toward {
+    // signposted destinations (up to three) and road numbers: "auf A 96 Richtung Lindau"
+    let dests = shown_destinations(st).take(3).cloned().collect::<Vec<_>>().join(", ");
+    let refs = st.destination_refs.join(", ");
+    let (mut on_de, mut on_en) = match toward {
+        Some(_) if !dests.is_empty() && !refs.is_empty() => (format!(" auf {refs}"), format!(" onto {refs}")),
         Some(t) => (format!(" Richtung {t}"), format!(" toward {t}")),
         None if road.is_empty() => (String::new(), String::new()),
         // "Am Anger", "Zum Moos": a name that starts with a preposition needs "Straße" in front
         None if crate::speech::starts_with_preposition(road) => (format!(" auf die Straße {road}"), format!(" onto {road}")),
         None => (format!(" auf {road}"), format!(" onto {road}")),
+    };
+    if !dests.is_empty() {
+        let sep = if on_de.starts_with(" Richtung") { "," } else { " Richtung" };
+        on_de = format!("{on_de}{sep} {dests}");
+        on_en = format!("{on_en} toward {dests}");
+    }
+    // at a motorway interchange the driver keeps to a motorway: "Am Dreieck München-Süd-West links halten"
+    let at_interchange = matches!(kind, Kind::Fork | Kind::OffRamp) && st.junction.as_deref().is_some_and(interchange);
+    let keep_de = || match m {
+        Some(SlightLeft | Left | SharpLeft) => "links halten",
+        _ => "rechts halten",
     };
     let dir = compass(st.bearing_after, lang);
     match lang {
@@ -289,9 +478,20 @@ fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
                 Kind::Uturn if st.dead_end => return "Am Straßenende wenden".into(),
                 Kind::Uturn => return "Bitte wenden".into(),
                 Kind::Turn | Kind::Continue if uturn => return "Wenden".into(),
+                Kind::OffRamp if at_interchange => {
+                    return format!("Am {} {}{on_de}", st.junction.as_deref().unwrap_or(""), keep_de());
+                }
                 Kind::OffRamp => {
-                    let to = toward.unwrap_or(road);
-                    return if to.is_empty() { "Ausfahrt nehmen".into() } else { format!("Ausfahrt Richtung {to} nehmen") };
+                    // "Ausfahrt 26 Landsberg-Ost Richtung Landsberg am Lech-Ost nehmen"
+                    let head = ["Ausfahrt", st.exit_ref.as_deref().unwrap_or(""), st.junction.as_deref().unwrap_or("")]
+                        .iter()
+                        .filter(|x| !x.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let signed = [refs.as_str(), dests.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(", ");
+                    let to = if signed.is_empty() { toward.unwrap_or(road).to_string() } else { signed };
+                    return if to.is_empty() { format!("{head} nehmen") } else { format!("{head} Richtung {to} nehmen") };
                 }
                 Kind::Roundabout => return format!("Im Kreisverkehr die {}. Ausfahrt{on_de} nehmen", st.exit.unwrap_or(1)),
                 Kind::Arrive => {
@@ -317,10 +517,10 @@ fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
                 },
                 Kind::Merge => "Auffahren",
             };
-            if stays {
-                format!("{verb}, weiter{on_de}")
-            } else {
-                format!("{verb}{on_de}")
+            let t = if stays { format!("{verb}, weiter{on_de}") } else { format!("{verb}{on_de}") };
+            match &st.junction {
+                Some(j) if at_interchange => format!("Am {j} {}{}", keep_de(), &t[verb.len()..]),
+                _ => t,
             }
         }
         Lang::En => {
@@ -359,7 +559,13 @@ fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
                     Some(SlightLeft | Left | SharpLeft) => "Keep left",
                     _ => "Keep right",
                 },
-                Kind::OffRamp => "Take the exit",
+                Kind::OffRamp => match &st.exit_ref {
+                    Some(r) => {
+                        let signed = [refs.as_str(), dests.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(", ");
+                        return if signed.is_empty() { format!("Take exit {r}") } else { format!("Take exit {r} toward {signed}") };
+                    }
+                    None => "Take the exit",
+                },
                 Kind::Merge => "Merge",
             };
             if stays {
@@ -415,6 +621,11 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
             say_short: String::new(),
             lanes: None,
             say_lanes: String::new(),
+            exit_ref: None,
+            junction: None,
+            destinations: Vec::new(),
+            destination_refs: Vec::new(),
+            destination_symbols: Vec::new(),
             approach_lanes: 0,
             approach_arrows: false,
             lane_speed: 0.0,
@@ -574,6 +785,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
     }
     let cum: Vec<f64> = lens.iter().scan(0.0, |a, &l| { *a += l; Some(*a) }).collect();
     crate::lanes::advise(g, &path.dedges, &cum, &mut steps);
+    signposts(g, &path.dedges, &cum, &mut steps);
     // words after merging, so joined steps read as one; speech is German only (the app is German)
     for s in &mut steps {
         s.text = text(s, path.arrive_side, lang);
@@ -678,6 +890,11 @@ mod tests {
             say_short: String::new(),
             lanes: None,
             say_lanes: String::new(),
+            exit_ref: None,
+            junction: None,
+            destinations: Vec::new(),
+            destination_refs: Vec::new(),
+            destination_symbols: Vec::new(),
             approach_lanes: 0,
             approach_arrows: false,
             lane_speed: 0.0,
@@ -739,6 +956,31 @@ mod tests {
         let mut s = step(Kind::Uturn, "Staffelseestraße", 0.0, 90.0, 270.0);
         s.dead_end = true;
         assert_eq!(text(&s, None, Lang::De), "Am Straßenende wenden");
+
+        // signposts
+        let mut s = step(Kind::OffRamp, "→ St 2054", 0.0, 0.0, 30.0);
+        (s.exit_ref, s.junction, s.destinations) = (Some("26".into()), Some("Landsberg-Ost".into()), vec!["Landsberg am Lech-Ost".into()]);
+        assert_eq!(text(&s, None, Lang::De), "Ausfahrt 26 Landsberg-Ost Richtung St 2054 nehmen");
+        (s.destination_refs, s.destinations) = (vec!["B 2".into()], vec!["Gilching".into()]);
+        assert_eq!(text(&s, None, Lang::De), "Ausfahrt 26 Landsberg-Ost Richtung B 2, Gilching nehmen");
+        assert_eq!(text(&s, None, Lang::En), "Take exit 26 toward B 2, Gilching");
+        let mut s = step(Kind::Turn, "→ A 96", 0.0, 0.0, 30.0);
+        (s.destination_refs, s.destinations) = (vec!["A 96".into()], vec!["Lindau".into()]);
+        assert_eq!(text(&s, None, Lang::De), "Leicht rechts abbiegen auf A 96 Richtung Lindau");
+        s.destination_refs.clear();
+        assert_eq!(text(&s, None, Lang::De), "Leicht rechts abbiegen Richtung A 96, Lindau");
+    }
+
+    #[test]
+    fn junction_lists_and_refs() {
+        assert_eq!(pick_junction("7;8", "München-Lochhausen;Kreuz München-West", false), ("7".into(), "München-Lochhausen".into()));
+        assert_eq!(pick_junction("7;8", "München-Lochhausen;Kreuz München-West", true), ("8".into(), "Kreuz München-West".into()));
+        assert_eq!(pick_junction("35", "Dreieck München-Süd-West", false), ("35".into(), "Dreieck München-Süd-West".into()));
+        assert_eq!(spaced_ref("A99"), "A 99");
+        assert_eq!(spaced_ref("A 99"), "A 99");
+        assert_eq!(spaced_ref("St 2054"), "St 2054");
+        assert!(repeats("Landsberg am Lech-Ost", "Landsberg-Ost"));
+        assert!(!repeats("Lindau", "Dreieck München-Süd-West"));
     }
 
     #[test]

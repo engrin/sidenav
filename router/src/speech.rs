@@ -240,9 +240,43 @@ fn join(verb: &str, road: &str) -> String {
 /// Plinganserstraße, B elf". Short, for "Danach …": "links abbiegen". Arrive steps give empty phrases (the app
 /// words the destination side itself); depart gives "fahren Sie Richtung Südosten auf der …".
 pub fn phrase(st: &Step, compass: &str) -> (String, String) {
+    let (full, short) = phrase_plain(st, compass);
+    // at a motorway interchange: "am Dreieck München-Süd-West links halten …"
+    match st.junction.as_deref() {
+        Some(j) if matches!(st.kind, Kind::Fork | Kind::OffRamp) && crate::guide::interchange(j) => (format!("am {j} {full}"), short),
+        _ => (full, short),
+    }
+}
+
+/// The destinations to speak: at most two, without those that repeat the junction's or the road's name ("Lindau und
+/// Memmingen").
+fn spoken_destinations(st: &Step) -> String {
+    let d: Vec<String> = crate::guide::shown_destinations(st).take(2).map(|d| d.replace(" / ", " ")).collect();
+    d.join(" und ")
+}
+
+fn phrase_plain(st: &Step, compass: &str) -> (String, String) {
     use Modifier::*;
     let (kind, m) = (st.kind, st.modifier);
-    let s = spoken(&st.road);
+    let mut s = spoken(&st.road);
+    let dests = spoken_destinations(st);
+    if !dests.is_empty() {
+        // a ramp with its road number signposted: "auf die A sechsundneunzig Richtung Lindau"
+        if st.road.starts_with(crate::guide::TOWARD) {
+            if let Some(r) = st.destination_refs.first() {
+                let r = road_ref(r);
+                s = Spoken { acc: format!("auf die {r}"), dat: format!("auf der {r}") };
+            }
+        }
+        // an apposition is closed first: "auf die Garmischer Straße, B zwei R, Richtung Messe"
+        let add = |x: &str| match x {
+            _ if x.starts_with("Richtung ") => format!("{x}, {dests}"),
+            "" => format!("Richtung {dests}"),
+            _ if x.contains(", ") => format!("{x}, Richtung {dests}"),
+            _ => format!("{x} Richtung {dests}"),
+        };
+        s = Spoken { acc: add(&s.acc), dat: add(&s.dat) };
+    }
     let uturn = m == Some(Uturn);
     let short: String = match kind {
         Kind::Depart if uturn => {
@@ -269,9 +303,36 @@ pub fn phrase(st: &Step, compass: &str) -> (String, String) {
             Some(SlightLeft | Left | SharpLeft) => "links halten".into(),
             _ => "rechts halten".into(),
         },
+        Kind::OffRamp if st.junction.as_deref().is_some_and(crate::guide::interchange) => {
+            let keep = if matches!(m, Some(SlightLeft | Left | SharpLeft)) { "links halten" } else { "rechts halten" };
+            return (join(keep, &s.acc), keep.into());
+        }
+        Kind::OffRamp if st.exit_ref.is_some() || st.junction.is_some() => {
+            // "Ausfahrt dreißig, Germering-Süd, Richtung Gilching"
+            let mut head = "Ausfahrt".to_string();
+            if let Some(r) = &st.exit_ref {
+                head = format!("{head} {}", road_ref(r));
+            }
+            let short = head.clone();
+            if let Some(j) = &st.junction {
+                head = if st.exit_ref.is_some() { format!("{head}, {j}") } else { format!("{head} {j}") };
+            }
+            let to = if !dests.is_empty() {
+                format!("Richtung {dests}")
+            } else if st.destinations.is_empty() && !st.road.is_empty() {
+                format!("Richtung {}", spoken_label(st.road.strip_prefix(crate::guide::TOWARD).unwrap_or(&st.road)))
+            } else {
+                String::new() // the destinations only repeat the junction's name
+            };
+            let full = if to.is_empty() { head } else { format!("{head}, {to}") };
+            return (full, if st.exit_ref.is_some() { short } else { "die Ausfahrt nehmen".into() });
+        }
         Kind::OffRamp => {
             // "die Ausfahrt Richtung Ammerseestraße nehmen", not "die Ausfahrt nehmen auf die Ammerseestraße"
             let to = st.road.strip_prefix(crate::guide::TOWARD).unwrap_or(&st.road);
+            if !dests.is_empty() {
+                return (verb_last(&format!("die Ausfahrt Richtung {dests}"), "nehmen"), "die Ausfahrt nehmen".into());
+            }
             let full = if to.is_empty() { "die Ausfahrt nehmen".into() } else { verb_last(&format!("die Ausfahrt Richtung {}", spoken_label(to)), "nehmen") };
             return (full, "die Ausfahrt nehmen".into());
         }
@@ -289,6 +350,9 @@ pub fn phrase(st: &Step, compass: &str) -> (String, String) {
     }
     // onto another road: "links halten und auf die Brudermühlstraße fahren", not "links halten auf die …"
     if kind == Kind::Fork && !st.road.is_empty() && !st.road.starts_with(crate::guide::TOWARD) {
+        if !dests.is_empty() {
+            return (format!("{short} und {} fahren", s.acc), short);
+        }
         return (format!("{short} und {}", verb_last(&s.acc, "fahren")), short);
     }
     // driving on a road takes the dative ("weiter auf der …"), turning onto one the accusative ("auf die …")
@@ -389,6 +453,11 @@ mod tests {
             say_short: String::new(),
             lanes: None,
             say_lanes: String::new(),
+            exit_ref: None,
+            junction: None,
+            destinations: Vec::new(),
+            destination_refs: Vec::new(),
+            destination_symbols: Vec::new(),
             approach_lanes: 0,
             approach_arrows: false,
             lane_speed: 0.0,
@@ -484,6 +553,35 @@ mod tests {
         // not side by side, or none: nothing to say
         assert_eq!(l(&[1, 0, 1]), "");
         assert_eq!(l(&[0, 0]), "");
+    }
+
+    #[test]
+    fn signposts() {
+        let sv = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // an exit with its number, name and destinations: at most two spoken
+        let mut s = st(Kind::OffRamp, Some(Modifier::SlightRight), "→ Untere Bahnhofstraße", None);
+        (s.exit_ref, s.junction, s.destinations) = (Some("30".into()), Some("Germering-Süd".into()), sv(&["Gilching", "Weßling", "Herrsching"]));
+        assert_eq!(phrase(&s, ""), ("Ausfahrt dreißig, Germering-Süd, Richtung Gilching und Weßling".into(), "Ausfahrt dreißig".into()));
+        // a destination repeating the junction's name is not spoken; "12a" as words
+        (s.exit_ref, s.junction, s.destinations) = (Some("12a".into()), Some("Landsberg-Ost".into()), sv(&["Landsberg am Lech-Ost"]));
+        assert_eq!(phrase(&s, "").0, "Ausfahrt zwölf a, Landsberg-Ost");
+        // without a number: the destinations replace the road
+        (s.exit_ref, s.junction, s.destinations) = (None, None, sv(&["Gilching"]));
+        assert_eq!(phrase(&s, "").0, "die Ausfahrt Richtung Gilching nehmen");
+        // onto another motorway at an interchange
+        let mut s = st(Kind::Fork, Some(Modifier::SlightRight), "→ A 99", None);
+        (s.destination_refs, s.destinations) = (sv(&["A 99"]), sv(&["Nürnberg", "Stuttgart", "München-West"]));
+        assert_eq!(phrase(&s, "").0, "rechts halten auf die A neunundneunzig Richtung Nürnberg und Stuttgart");
+        s.junction = Some("Dreieck München-Süd-West".into());
+        assert_eq!(phrase(&s, ""), ("am Dreieck München-Süd-West rechts halten auf die A neunundneunzig Richtung Nürnberg und Stuttgart".into(), "rechts halten".into()));
+        // keeping to the motorway
+        let mut s = st(Kind::Fork, Some(Modifier::SlightLeft), "A 96", None);
+        (s.from_road, s.destinations) = ("A 96".into(), sv(&["Lindau", "Memmingen", "Germering-Süd"]));
+        assert_eq!(phrase(&s, "").0, "links halten und auf der A sechsundneunzig Richtung Lindau und Memmingen bleiben");
+        // an apposition is closed before the destinations
+        let mut s = st(Kind::Merge, Some(Modifier::Straight), "Garmischer Straße (B 2R)", None);
+        s.destinations = sv(&["Messe / ICM"]);
+        assert_eq!(phrase(&s, "").0, "auffahren auf die Garmischer Straße, B zwei R, Richtung Messe ICM");
     }
 
     #[test]
