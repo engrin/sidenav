@@ -416,7 +416,8 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?, speed:
                     }
                 }
                 // a ramp's label ("Richtung A 96") gives way to its signs; a road's name stays, the signs below it
-                val roadShown = !signed || !ramp
+                // an unnamed road leaves no empty line
+                val roadShown = (!signed || !ramp) && (arrive || step.road.isNotEmpty())
                 if (roadShown) {
                     Text(
                         if (arrive) "Ziel " + Format.side(n.route.arriveSide) else roadLabel(step.road),

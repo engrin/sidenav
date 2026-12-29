@@ -1,7 +1,8 @@
 package net.sidenav.app.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
@@ -41,14 +42,17 @@ fun symbolIcon(symbol: String?): String? = when (symbol) {
 
 /** The inline icons for [withSymbols], one per icon, about a letter high. */
 val symbolInlines: Map<String, InlineTextContent> = ICONS.associateWith { icon ->
-    InlineTextContent(Placeholder(1.15.em, 1.em, PlaceholderVerticalAlign.TextCenter)) { SignSymbol(icon, Modifier.fillMaxSize()) }
+    InlineTextContent(Placeholder(1.35.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        // the icon on the left, a gap before the name
+        SignSymbol(icon, Modifier.fillMaxHeight().aspectRatio(1f))
+    }
 }
 
 /** "✈ Hallbergmoos / München-Franz Josef Strauß": the destinations joined, each with its icon in front. */
 fun signLine(signs: List<Sign>): AnnotatedString = buildAnnotatedString {
     signs.forEachIndexed { i, s ->
         if (i > 0) append(" / ")
-        symbolIcon(s.symbol)?.let { appendInlineContent(it, " "); append(" ") }
+        symbolIcon(s.symbol)?.let { appendInlineContent(it, " ") }
         append(s.name)
     }
 }
@@ -66,7 +70,6 @@ fun withSymbols(text: String, signs: List<Sign>): AnnotatedString {
         for ((i, icon) in at) {
             append(text.substring(k, i))
             appendInlineContent(icon, " ")
-            append(" ")
             k = i
         }
         append(text.substring(k))
