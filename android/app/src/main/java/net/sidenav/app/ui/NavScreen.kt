@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -325,8 +326,8 @@ private fun StepsScreen(n: NavUi, onBack: () -> Unit) {
                     ManeuverIcon(step, arrive, Modifier.size(32.dp))
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                         Text(
-                            if (arrive) "Ziel " + Format.side(n.route.arriveSide) else step.text,
-                            fontSize = 17.sp, color = if (arrive) C.side else C.text,
+                            if (arrive) AnnotatedString("Ziel " + Format.side(n.route.arriveSide)) else withSymbols(step.text, step.signs),
+                            fontSize = 17.sp, color = if (arrive) C.side else C.text, inlineContent = symbolInlines,
                         )
                         val refs = signRefs(step)
                         if (!arrive && (step.exitRef != null || refs.isNotEmpty())) {
@@ -405,7 +406,9 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?, speed:
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Text(Format.distance(toNext), fontSize = 44.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp)
                 val refs = signRefs(step)
-                val signed = !arrive && (step.destinations.isNotEmpty() || refs.isNotEmpty())
+                val signed = !arrive && (step.signs.isNotEmpty() || refs.isNotEmpty())
+                val ramp = step.road.startsWith("→ ")
+                // at most three lines under the distance: junction, road and signs; or junction and two lines of signs
                 if (!arrive && (step.exitRef != null || step.junction != null)) {
                     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         step.exitRef?.let { SignBadge(it, motorway = true) }
@@ -413,14 +416,15 @@ private fun ManeuverCard(n: NavUi, next: Int, toNext: Double, then: Int?, speed:
                     }
                 }
                 // a ramp's label ("Richtung A 96") gives way to its signs; a road's name stays, the signs below it
-                if (!signed || !step.road.startsWith("→ ")) {
+                val roadShown = !signed || !ramp
+                if (roadShown) {
                     Text(
                         if (arrive) "Ziel " + Format.side(n.route.arriveSide) else roadLabel(step.road),
-                        fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = if (signed) 1 else 2, overflow = TextOverflow.Ellipsis,
                         color = if (arrive) C.side else C.text,
                     )
                 }
-                if (signed) Destinations(step, refs, if (step.road.startsWith("→ ")) 21 else 18)
+                if (signed) Destinations(step, refs, if (ramp) 21 else 18, if (roadShown) 1 else 2)
             }
         }
         val lanes = step.lanes
@@ -465,15 +469,22 @@ private fun SignBadge(text: String, motorway: Boolean = text.startsWith("A "), s
 private fun signRefs(step: Step): List<String> =
     if (step.road.startsWith("→ ")) step.destinationRefs.take(2) else step.destinationRefs.filter { it !in step.road }.take(2)
 
-/** The signposted road numbers and destinations of a step: "[A 99] Nürnberg / Stuttgart / München-West". */
+/** Destinations on the card: two at most, as the voice says them. */
+private const val CARD_SIGNS = 2
+
+/**
+ * The signposted road numbers and destinations of a step, with the signs' icons: "[A 99] Nürnberg / Stuttgart" (at
+ * most [CARD_SIGNS]; a long name is cut with "…" after [lines]).
+ */
 @Composable
-private fun Destinations(step: Step, refs: List<String>, size: Int) {
+private fun Destinations(step: Step, refs: List<String>, size: Int, lines: Int) {
     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         refs.forEach { SignBadge(it) }
-        if (step.destinations.isNotEmpty()) {
+        if (step.signs.isNotEmpty()) {
             Text(
-                step.destinations.take(3).joinToString(" / "), Modifier.weight(1f, fill = false),
-                fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = (size + 3).sp,
+                signLine(step.signs.take(CARD_SIGNS)), Modifier.weight(1f, fill = false),
+                fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = lines, overflow = TextOverflow.Ellipsis,
+                lineHeight = (size + 3).sp, inlineContent = symbolInlines,
             )
         }
     }

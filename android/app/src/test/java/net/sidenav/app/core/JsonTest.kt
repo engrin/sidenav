@@ -106,9 +106,10 @@ class JsonTest {
                "geometry":[{"lat":48.11,"lon":11.53},{"lat":48.11,"lon":11.54}],
                "steps":[{"kind":"off_ramp","modifier":"slight_right","road":"→ St 2054","exit":null,
                  "location":{"lat":48.11,"lon":11.54},"at_m":270.0,"distance_m":30.0,"bearing_before":269.0,
-                 "bearing_after":280.0,"text":"Ausfahrt 26 Landsberg-Ost Richtung St 2054 nehmen",
+                 "bearing_after":280.0,"text":"Ausfahrt 26 Landsberg-Ost nehmen",
                  "say":"Ausfahrt sechsundzwanzig, Landsberg-Ost","say_short":"Ausfahrt sechsundzwanzig","say_lanes":"",
-                 "exit_ref":"26","junction":"Landsberg-Ost","destinations":["Landsberg am Lech-Ost"],"destination_refs":["B 17"]},
+                 "exit_ref":"26","junction":"Landsberg-Ost","destinations":["Landsberg am Lech-Ost","Flughafen","Kaufering"],"destination_refs":["B 17"],
+                 "signs":[{"name":"Flughafen","symbol":"airport"},{"name":"Kaufering"}]},
                  {"kind":"arrive","modifier":null,"road":"Hauptplatz","exit":null,
                  "location":{"lat":48.11,"lon":11.54},"at_m":300.0,"distance_m":0.0,"bearing_before":176.0,
                  "bearing_after":176.0,"text":"Sie haben Ihr Ziel erreicht.","say":"","say_short":"","say_lanes":""}],
@@ -118,12 +119,14 @@ class JsonTest {
         val steps = (r as RouteResult.Ok).route.steps
         assertEquals("26", steps[0].exitRef)
         assertEquals("Landsberg-Ost", steps[0].junction)
-        assertEquals(listOf("Landsberg am Lech-Ost"), steps[0].destinations)
+        assertEquals(listOf("Landsberg am Lech-Ost", "Flughafen", "Kaufering"), steps[0].destinations)
+        assertEquals(listOf(Sign("Flughafen", "airport"), Sign("Kaufering")), steps[0].signs)
         assertEquals(listOf("B 17"), steps[0].destinationRefs)
         assertNull(steps[1].exitRef)
         assertNull(steps[1].junction)
         assertEquals(emptyList<String>(), steps[1].destinations)
         assertEquals(emptyList<String>(), steps[1].destinationRefs)
+        assertEquals(emptyList<Sign>(), steps[1].signs)
     }
 
     @Test

@@ -64,7 +64,12 @@ data class Step(
     val destinations: List<String> = emptyList(),
     /** Signposted road numbers ("A 99"). */
     val destinationRefs: List<String> = emptyList(),
+    /** The destinations to show: [destinations] without those repeating the junction's or road's name, with symbols. */
+    val signs: List<Sign> = emptyList(),
 )
+
+/** A signposted destination as shown, with the sign's `destination:symbol` ("airport"; null without). */
+data class Sign(val name: String, val symbol: String? = null)
 
 /**
  * One lane before a manoeuvre: its arrows as OSM names ("left", "through", "slight_right", …; "none" without
@@ -205,6 +210,9 @@ object Json {
         junction = o.optString("junction").ifEmpty { null },
         destinations = strings(o.optJSONArray("destinations")),
         destinationRefs = strings(o.optJSONArray("destination_refs")),
+        signs = o.optJSONArray("signs")?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it).let { x -> Sign(x.getString("name"), x.str("symbol")) } }
+        } ?: emptyList(),
     )
 
     private fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
