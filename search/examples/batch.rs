@@ -266,13 +266,13 @@ fn main() {
                     rec["detour"] = json!(if straight > 1.0 { r.distance_m / straight } else { 0.0 });
                     rec["uturn_steps"] = json!(uturn_steps);
                     rec["last_road"] = json!(last_road);
-                    // lane advice: per manoeuvre the lanes on its approach (0 = not mapped), whether they have arrows,
+                    // lane advice: per manoeuvre its modifier, the lanes on its approach (0 = not mapped), whether they have arrows,
                     // and the advice given
                     rec["lanes"] = json!(r
                         .steps
                         .iter()
                         .filter(|s| !matches!(s.kind, sidenav_router::guide::Kind::Depart | sidenav_router::guide::Kind::Arrive))
-                        .map(|s| json!({"kind": s.kind, "n": s.approach_lanes, "arrows": s.approach_arrows,
+                        .map(|s| json!({"kind": s.kind, "modifier": s.modifier, "n": s.approach_lanes, "arrows": s.approach_arrows,
                             "advice": s.lanes.is_some(), "say": s.say_lanes, "lat": s.location.lat, "lon": s.location.lon}))
                         .collect::<Vec<_>>());
                     rec["instructions"] = json!(r.steps.iter().map(|s| format!("{} [{:.0} m]", s.text, s.distance_m)).collect::<Vec<_>>());
