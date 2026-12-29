@@ -62,6 +62,24 @@ fn modifier(angle: f64) -> Modifier {
     }
 }
 
+/// The modifier of a keep step (a fork, a motorway exit): the side the way taken leaves on relative to the other ways
+/// nearly straight on (`near`, their turn angles), not its own bend, which at a motorway fork is often below that of
+/// straight on (A 92 at Dreieck München-Flughafen). Between other ways the side of the one going straightest on.
+fn keep_modifier(angle: f64, near: &[f64]) -> Modifier {
+    let right = if near.is_empty() {
+        angle >= 0.0
+    } else if near.iter().all(|&x| x < angle) {
+        true
+    } else if near.iter().all(|&x| x > angle) {
+        false
+    } else {
+        // between other ways: the side of the one going straightest on
+        let straight = near.iter().copied().min_by(|x, y| x.abs().total_cmp(&y.abs())).unwrap();
+        angle > straight
+    };
+    if right { Modifier::SlightRight } else { Modifier::SlightLeft }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Step {
     pub kind: Kind,
@@ -785,6 +803,12 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
         // the obvious way on: every other way leaves at least `BEND_MARGIN_DEG` more sharply
         let only_way = others.iter().all(|&o| turn_angle(bb, g.d_start_bearing(o)).abs() >= angle.abs() + BEND_MARGIN_DEG);
         if ia.class == class::MOTORWAY && !ia.link && ib.link {
+            // an exit nearly straight on keeps to its side of the motorway
+            let mut near: Vec<f64> = others.iter().map(|&o| turn_angle(bb, g.d_start_bearing(o))).filter(|x| x.abs() < 45.0).collect();
+            if near.is_empty() {
+                near = others.iter().map(|&o| turn_angle(bb, g.d_start_bearing(o))).collect();
+            }
+            let m = if angle.abs() < 55.0 { keep_modifier(angle, &near) } else { m };
             steps.push(mk(Kind::OffRamp, Some(m), label, None, loc, at, bb, ba));
         } else if angle.abs() >= 35.0 {
             // the road bends at a junction: it keeps its name, and every other way leaves much more sharply
@@ -799,14 +823,17 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
                 .filter(|&o| turn_angle(bb, g.d_start_bearing(o)).abs() < 45.0)
                 .collect();
             let near: Vec<f64> = near_ways.iter().map(|&o| turn_angle(bb, g.d_start_bearing(o))).collect();
-            let keep = if near.iter().all(|&x| x > angle) { Modifier::SlightLeft } else if near.iter().all(|&x| x < angle) { Modifier::SlightRight } else { m };
+            let keep = keep_modifier(angle, &near);
             // Staying on the same road while the other branch is a ramp or a smaller road (driving past a motorway
             // exit) is not a decision worth announcing, unless the ramp leads onto another motorway and lanes go
             // only to it (a motorway junction with lane arrows): then the driver has to pick the lanes.
-            let branch_right = match keep {
-                Modifier::SlightLeft => Some(true),
-                Modifier::SlightRight => Some(false),
-                _ => None,
+            // the side the other branch leaves on, only when all of them leave on one side
+            let branch_right = if near.iter().all(|&x| x > angle) {
+                Some(true)
+            } else if near.iter().all(|&x| x < angle) {
+                Some(false)
+            } else {
+                None
             };
             let junction = |r: bool| {
                 ib.class == class::MOTORWAY
@@ -996,6 +1023,17 @@ mod tests {
             bend: false,
             dead_end: false,
         }
+    }
+
+    #[test]
+    fn keep_side_is_relative_to_the_other_branch() {
+        use Modifier::*;
+        // the exit nearly straight on while the motorway bends left: keep right
+        assert_eq!(keep_modifier(2.0, &[-8.0]), SlightRight);
+        // the motorway goes on to the left of a ramp that leaves bending a little left: keep left
+        assert_eq!(keep_modifier(-3.0, &[12.0]), SlightLeft);
+        // between two other ways: the side of the one going straightest on
+        assert_eq!(keep_modifier(-17.8, &[-1.6, -39.8]), SlightLeft);
     }
 
     #[test]

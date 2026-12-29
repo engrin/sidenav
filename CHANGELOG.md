@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Driving: at a motorway fork or exit that leaves nearly straight on (A 92 at Dreieck München-Flughafen) the card
+  shows a keep-right or keep-left arrow for the side the route takes, matching "rechts halten"/"links halten" and
+  the lanes, instead of a straight arrow.
 - Driving: destinations that only repeat the exit's or the road's name are left out of the card, the text and the
   voice ("Ausfahrt Rasthof Holledau" without "Richtung Holledau", "Ausfahrt 26 Landsberg-Ost" without "Landsberg am
   Lech-Ost").
