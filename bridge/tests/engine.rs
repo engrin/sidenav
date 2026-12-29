@@ -128,6 +128,10 @@ fn route_carries_the_signposts() {
     let exit = steps.iter().find(|s| s["kind"] == "off_ramp").expect("exit");
     assert_eq!((&exit["exit_ref"], &exit["junction"]), (&Value::from("26"), &Value::from("Landsberg-Ost")), "{exit}");
     assert_eq!(exit["destinations"][0], "Landsberg am Lech-Ost");
+    // shown nowhere: it only repeats the exit's name
+    assert!(exit.get("signs").is_none(), "{exit}");
+    let a96 = steps.iter().find(|s| s["kind"] == "merge" && s["road"] == "A 96").expect("merge onto the A 96");
+    assert_eq!(a96["signs"], serde_json::json!([{"name": "Lindau", "symbol": "motorway"}]), "{a96}");
     let first = &steps[0];
     assert!(first.get("exit_ref").is_none() && first.get("destinations").is_none(), "{first}");
 }

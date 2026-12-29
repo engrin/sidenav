@@ -104,9 +104,13 @@ pub struct Step {
     /// The signposted road numbers ("A 99"), from `destination:ref`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub destination_refs: Vec<String>,
-    /// `destination:symbol` ("airport", "centre"), one per destination when mapped.
+    /// `destination:symbol` ("airport", "centre"), one per destination ("" for none) when mapped.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub destination_symbols: Vec<String>,
+    /// The destinations as the app shows them: [`Step::destinations`] without those repeating the junction's or the
+    /// road's name ([`shown_destinations`]), with their symbols.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub signs: Vec<Signed>,
     /// Number of lanes on the approach when the map knows it (0: not mapped), and whether they have arrows.
     #[serde(skip)]
     pub approach_lanes: u8,
@@ -265,21 +269,88 @@ fn pick_junction(r: &str, name: &str, interchange_wanted: bool) -> (String, Stri
     (rs.get(k).or(rs.first()).unwrap_or(&"").to_string(), ns.get(k).or(ns.first()).unwrap_or(&"").to_string())
 }
 
-/// Whether a destination only repeats the junction's name: every word of "Landsberg-Ost" is in "Landsberg am
-/// Lech-Ost" (not repeated in the instruction).
-pub(crate) fn repeats(dest: &str, junction: &str) -> bool {
-    let words = |s: &str| s.split([' ', '-']).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
-    let (d, j) = (words(dest), words(junction));
-    !j.is_empty() && j.iter().all(|w| d.contains(w))
+/// Words that only say what kind of place a junction or destination is ("Rasthof Holledau", "Kreuz München-West"),
+/// not where it is: left out when comparing names.
+const PLACE_KINDS: [&str; 13] = [
+    "rasthof", "raststätte", "rastanlage", "autohof", "parkplatz", "anschlussstelle", "as", "kreuz", "dreieck", "ak", "ad",
+    "autobahnkreuz", "autobahndreieck",
+];
+
+/// The words of a sign's name for comparing: lower case, split at spaces, hyphens and slashes, without
+/// [`PLACE_KINDS`] and without a town's "am Lech"-style suffix ("Landsberg am Lech-Ost" → landsberg, ost;
+/// "Pfaffenhofen a.d. Ilm" → pfaffenhofen).
+fn sign_words(s: &str) -> Vec<String> {
+    let lower = s.to_lowercase();
+    let w: Vec<&str> = lower.split([' ', '-', '/', ',', '(', ')']).filter(|w| !w.is_empty()).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < w.len() {
+        if PLACE_KINDS.contains(&w[i]) {
+            i += 1;
+        } else if !out.is_empty() && matches!(w[i], "am" | "an" | "a." | "a.d." | "im" | "in" | "i." | "i.d." | "ob" | "bei" | "b.") {
+            // the preposition, an article, then the river or region
+            i += 1;
+            while i < w.len() && matches!(w[i], "der" | "dem" | "den" | "d.") {
+                i += 1;
+            }
+            i += 1;
+        } else {
+            out.push(w[i].to_string());
+            i += 1;
+        }
+    }
+    out
 }
 
-/// The destinations to put into words: without those that only repeat the junction's name or the road's own name
-/// ("Richtung Ungererstraße (St 2350)" needs no ", Ungererstraße").
-pub(crate) fn shown_destinations(st: &Step) -> impl Iterator<Item = &String> {
+/// Whether destination `dest` only repeats the name `other` (a junction's, a road's): every word of `other` is in
+/// `dest` ("Landsberg am Lech-Ost" at the exit Landsberg-Ost), or with `both` also every word of `dest` in `other`
+/// ("Holledau" at the Rasthof Holledau, "Freising" at the exit Freising-Mitte). Words as in [`sign_words`].
+pub(crate) fn repeats(dest: &str, other: &str, both: bool) -> bool {
+    let (d, o) = (sign_words(dest), sign_words(other));
+    let within = |a: &[String], b: &[String]| !a.is_empty() && a.iter().all(|w| b.contains(w));
+    within(&o, &d) || (both && within(&d, &o))
+}
+
+/// The destinations to put into words and on the screen, with their index in [`Step::destinations`]: without those
+/// that only repeat the junction's name or the road's own name ("Richtung Ungererstraße (St 2350)" needs no ",
+/// Ungererstraße"). At an interchange only a destination containing its whole name counts as a repeat: "München" at
+/// the Dreieck München-Süd-West is where the motorway goes.
+pub(crate) fn shown_destinations(st: &Step) -> impl Iterator<Item = (usize, &String)> {
     let junction = st.junction.as_deref().unwrap_or("");
+    let at_interchange = interchange(junction);
     let road = st.road.strip_prefix(TOWARD).unwrap_or(&st.road);
     let name = road.rsplit_once(" (").map_or(road, |x| x.0);
-    st.destinations.iter().filter(move |d| !repeats(d, junction) && d.as_str() != name)
+    st.destinations.iter().enumerate().filter(move |(_, d)| !repeats(d, junction, !at_interchange) && !repeats(d, name, true))
+}
+
+/// A destination as the app shows it: its name and the symbol of the sign (`destination:symbol`, "airport"; the
+/// first of a comma list).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Signed {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+}
+
+/// The destinations and their symbols from a way's `destination` and `destination:symbol` (both `;` lists, one
+/// symbol per destination, "none" or empty for none). Symbols are kept only when the two lists have the same length;
+/// they come back aligned with the destinations, "" for none.
+fn destinations_with_symbols(dest: &str, symbol: &str) -> (Vec<String>, Vec<String>) {
+    let ds: Vec<&str> = dest.split(';').map(str::trim).collect();
+    let ss: Vec<&str> = symbol.split(';').map(str::trim).collect();
+    let aligned = !symbol.is_empty() && ss.len() == ds.len();
+    let (mut d, mut s) = (Vec::new(), Vec::new());
+    for (k, x) in ds.iter().enumerate() {
+        if x.is_empty() || *x == "none" {
+            continue;
+        }
+        d.push(x.to_string());
+        s.push(if aligned && ss[k] != "none" { ss[k].to_string() } else { String::new() });
+    }
+    if s.iter().all(String::is_empty) {
+        s.clear();
+    }
+    (d, s)
 }
 
 fn list(s: &str) -> Vec<String> {
@@ -325,9 +396,8 @@ fn signposts(g: &Graph, path: &[u32], cum: &[f64], steps: &mut [Step]) {
         let signs: Vec<_> = edges.iter().filter_map(|&d| g.sign(d)).collect();
         let sign = signs.iter().find(|x| !x.destination.is_empty()).or(signs.iter().find(|x| !x.dest_ref.is_empty()));
         if let Some(x) = sign {
-            s.destinations = list(x.destination);
+            (s.destinations, s.destination_symbols) = destinations_with_symbols(x.destination, x.symbol);
             s.destination_refs = list(x.dest_ref).iter().map(|r| spaced_ref(r)).collect();
-            s.destination_symbols = list(x.symbol);
         } else if matches!(s.kind, Kind::Fork | Kind::OffRamp) {
             // the approach's signs per lane: those over the lanes the step takes
             let back = along(g, path, i, false);
@@ -448,7 +518,7 @@ fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
     // a ramp has no name of its own: it is described by the road it leads to ("Richtung A 96")
     let toward = road.strip_prefix(TOWARD);
     // signposted destinations (up to three) and road numbers: "auf A 96 Richtung Lindau"
-    let dests = shown_destinations(st).take(3).cloned().collect::<Vec<_>>().join(", ");
+    let dests = shown_destinations(st).take(3).map(|x| x.1.as_str()).collect::<Vec<_>>().join(", ");
     let refs = st.destination_refs.join(", ");
     let (mut on_de, mut on_en) = match toward {
         Some(_) if !dests.is_empty() && !refs.is_empty() => (format!(" auf {refs}"), format!(" onto {refs}")),
@@ -626,6 +696,7 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
             destinations: Vec::new(),
             destination_refs: Vec::new(),
             destination_symbols: Vec::new(),
+            signs: Vec::new(),
             approach_lanes: 0,
             approach_arrows: false,
             lane_speed: 0.0,
@@ -788,6 +859,12 @@ pub fn describe(g: &Graph, path: &Path, side: Side, lang: Lang) -> Route {
     signposts(g, &path.dedges, &cum, &mut steps);
     // words after merging, so joined steps read as one; speech is German only (the app is German)
     for s in &mut steps {
+        s.signs = shown_destinations(s)
+            .map(|(k, d)| Signed {
+                name: d.clone(),
+                symbol: s.destination_symbols.get(k).and_then(|x| x.split(',').next()).map(str::trim).filter(|x| !x.is_empty()).map(String::from),
+            })
+            .collect();
         s.text = text(s, path.arrive_side, lang);
         if lang == Lang::De {
             (s.say, s.say_short) = crate::speech::phrase(s, compass(s.bearing_after, lang));
@@ -895,6 +972,7 @@ mod tests {
             destinations: Vec::new(),
             destination_refs: Vec::new(),
             destination_symbols: Vec::new(),
+            signs: Vec::new(),
             approach_lanes: 0,
             approach_arrows: false,
             lane_speed: 0.0,
@@ -979,8 +1057,52 @@ mod tests {
         assert_eq!(spaced_ref("A99"), "A 99");
         assert_eq!(spaced_ref("A 99"), "A 99");
         assert_eq!(spaced_ref("St 2054"), "St 2054");
-        assert!(repeats("Landsberg am Lech-Ost", "Landsberg-Ost"));
-        assert!(!repeats("Lindau", "Dreieck München-Süd-West"));
+        assert!(repeats("Landsberg am Lech-Ost", "Landsberg-Ost", true));
+        assert!(!repeats("Lindau", "Dreieck München-Süd-West", false));
+    }
+
+    #[test]
+    fn repeated_destinations() {
+        // the junction's or the road's name again, in other words
+        assert!(repeats("Holledau", "Rasthof Holledau", true));
+        assert!(repeats("Rasthof Holledau", "Holledau", true));
+        assert!(repeats("Landsberg am Lech", "Landsberg-Ost", true));
+        assert!(repeats("landsberg-ost", "Landsberg am Lech-Ost", true));
+        assert!(repeats("Pfaffenhofen a.d. Ilm", "AS Pfaffenhofen", true));
+        assert!(repeats("Freising", "Freising-Mitte", true));
+        assert!(repeats("München-West", "Kreuz München-West", false));
+        assert!(repeats("Autohof Garching", "Garching-Süd", true));
+        // a place of its own
+        assert!(!repeats("München", "Dreieck München-Süd-West", false));
+        assert!(!repeats("Lechfeld", "Landsberg am Lech-Ost", true));
+        assert!(!repeats("Am Moos", "Moosach", true));
+        assert_eq!(sign_words("Landsberg am Lech-Ost"), ["landsberg", "ost"]);
+        assert_eq!(sign_words("Neumarkt in der Oberpfalz"), ["neumarkt"]);
+        assert_eq!(sign_words("Raststätte Holzkirchen / Süd"), ["holzkirchen", "süd"]);
+
+        let sv = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let shown = |s: &Step| shown_destinations(s).map(|x| x.1.as_str()).collect::<Vec<_>>().join("; ");
+        let mut s = step(Kind::OffRamp, "→ St 2054", 0.0, 0.0, 30.0);
+        (s.junction, s.destinations) = (Some("Landsberg-Ost".into()), sv(&["Landsberg am Lech-Ost", "Landsberg am Lech", "Kaufering"]));
+        assert_eq!(shown(&s), "Kaufering");
+        let mut s = step(Kind::Fork, "A 96", 0.0, 0.0, 30.0);
+        (s.junction, s.destinations) = (Some("Dreieck München-Süd-West".into()), sv(&["München", "München-Süd-West", "Lindau"]));
+        assert_eq!(shown(&s), "München; Lindau");
+        // the road's own name
+        let mut s = step(Kind::Fork, "Flughafen Südring", 0.0, 0.0, 30.0);
+        s.destinations = sv(&["Flughafen", "Terminal 2"]);
+        assert_eq!(shown(&s), "Terminal 2");
+    }
+
+    #[test]
+    fn symbols_stay_with_their_destination() {
+        let (d, s) = destinations_with_symbols("Nürnberg;Stuttgart;none;München-Franz Josef Strauß", "none;none;none;airport");
+        assert_eq!((d, s), (vec!["Nürnberg".to_string(), "Stuttgart".into(), "München-Franz Josef Strauß".into()], vec![String::new(), String::new(), "airport".into()]));
+        // not one symbol per destination: none kept
+        let (d, s) = destinations_with_symbols("Raubling", "train_station;hockey_stadium");
+        assert_eq!((d.len(), s.len()), (1, 0));
+        let (_, s) = destinations_with_symbols("Lindau;Memmingen", "none;");
+        assert!(s.is_empty());
     }
 
     #[test]

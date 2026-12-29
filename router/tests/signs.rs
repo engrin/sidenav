@@ -50,7 +50,7 @@ fn a96_to_landsberg() {
     assert_eq!((s.exit_ref.as_deref(), s.junction.as_deref()), (Some("35"), Some("Dreieck München-Süd-West")));
     assert_eq!(s.destinations, ["Lindau", "Memmingen", "Germering-Süd"]);
     assert_eq!(s.text, "Am Dreieck München-Süd-West links halten, weiter auf A 96 Richtung Lindau, Memmingen, Germering-Süd");
-    assert_eq!(s.say, "am Dreieck München-Süd-West links halten und auf der A sechsundneunzig Richtung Lindau und Memmingen bleiben");
+    assert_eq!(s.say, "am Dreieck München-Süd-West links halten, A sechsundneunzig Richtung Lindau und Memmingen");
     assert_eq!(s.say_short, "links halten");
 
     // Gilching-West: the A 96 goes on without destination tags; the approach's destination:lanes (way 103394452,
@@ -64,6 +64,7 @@ fn a96_to_landsberg() {
     let s = r.steps.iter().find(|x| x.kind == Kind::OffRamp).expect("exit");
     assert_eq!((s.exit_ref.as_deref(), s.junction.as_deref()), (Some("26"), Some("Landsberg-Ost")));
     assert_eq!(s.destinations, ["Landsberg am Lech-Ost"]);
+    assert!(s.signs.is_empty(), "{:?}", s.signs);
     assert_eq!(s.text, "Ausfahrt 26 Landsberg-Ost Richtung St 2054 nehmen");
     assert_eq!((s.say.as_str(), s.say_short.as_str()), ("Ausfahrt sechsundzwanzig, Landsberg-Ost", "Ausfahrt sechsundzwanzig"));
 }
@@ -79,11 +80,40 @@ fn a96_onto_the_a99() {
     assert_eq!(s.destination_refs, ["A 99"]);
     assert_eq!(&s.destinations[..2], ["Nürnberg", "Stuttgart"]);
     assert_eq!(s.text, "Am Dreieck München-Süd-West rechts halten auf A 99 Richtung Nürnberg, Stuttgart, München-West");
-    assert_eq!(s.say, "am Dreieck München-Süd-West rechts halten auf die A neunundneunzig Richtung Nürnberg und Stuttgart");
+    assert_eq!(s.say, "am Dreieck München-Süd-West rechts halten, A neunundneunzig Richtung Nürnberg und Stuttgart");
     // no "Auffahren … Richtung" after an interchange: those signs were for the ramp
     let m = r.steps.iter().find(|x| x.kind == Kind::Merge && x.road == "A 99").expect("merge onto the A 99");
     assert!(m.destinations.is_empty());
     let s = r.steps.iter().find(|x| x.kind == Kind::OffRamp && x.exit_ref.as_deref() == Some("6")).expect("exit 6");
     assert_eq!(s.junction.as_deref(), Some("Germering-Nord"));
+    // the ramp's destination=Germering-Nord;Fürstenfeldbruck;… : the first only repeats the exit's name
+    assert_eq!(s.signs.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Fürstenfeldbruck", "Puchheim", "Eichenau"]);
     assert_eq!(s.say, "Ausfahrt sechs, Germering-Nord, Richtung Fürstenfeldbruck und Puchheim");
+}
+
+#[test]
+fn a9_and_a92_to_the_airport() {
+    let Some(g) = graph() else { return };
+    let sym = |s: &Step| s.signs.iter().map(|x| format!("{}{}", x.name, x.symbol.as_deref().map(|y| format!(" [{y}]")).unwrap_or_default())).collect::<Vec<_>>();
+    // to the airport (Terminal 2 forecourt): Kreuz München-Nord (ref=72) keeping to the A 9; the symbol "airport",
+    // fourth in destination:symbol, stays with the fourth destination
+    let r = from_plinganserstrasse(&g, P::new(48.3538, 11.7861), None);
+    let s = near(&r, 48.2128537, 11.6252593);
+    assert_eq!((s.kind, s.exit_ref.as_deref(), s.junction.as_deref()), (Kind::Fork, Some("72"), Some("Kreuz München-Nord")));
+    assert_eq!(sym(s), ["Berlin", "Nürnberg", "Deggendorf", "München-Franz Josef Strauß [airport]"]);
+    assert_eq!(s.say, "am Kreuz München-Nord links halten, A neun Richtung Berlin und Nürnberg");
+    // Kreuz Neufahrn onto the A 92: the ramp is labelled by the motorway it leads to
+    let s = near(&r, 48.3096418, 11.6251919);
+    assert_eq!(s.say, "am Kreuz Neufahrn rechts halten, A zweiundneunzig Richtung Stuttgart und Deggendorf");
+    // Dreieck München-Flughafen: the airport is signposted as "München-Franz Josef Strauß" with its symbol
+    let s = near(&r, 48.3471582, 11.7215534);
+    assert_eq!(sym(s), ["Hallbergmoos", "München-Franz Josef Strauß [airport]"]);
+    assert_eq!(s.say, "am Dreieck München-Flughafen rechts halten Richtung Hallbergmoos und München-Franz Josef Strauß");
+
+    // to Freising: the exit Freising-Mitte (ref=7; the ramp's destinations Freising-Mitte, Freising): both only repeat its name
+    let r = from_plinganserstrasse(&g, P::new(48.4010, 11.7420), None);
+    let s = r.steps.iter().find(|x| x.kind == Kind::OffRamp && x.exit_ref.as_deref() == Some("7")).expect("exit 7");
+    assert_eq!(s.junction.as_deref(), Some("Freising-Mitte"));
+    assert!(s.signs.is_empty(), "{:?}", s.signs);
+    assert_eq!(s.say, "Ausfahrt sieben, Freising-Mitte");
 }
