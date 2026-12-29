@@ -63,6 +63,12 @@ downloads only maps of its own format. Format 7 (SideNav 0.16) adds signposts: m
 names (`highway=motorway_junction` `ref`/`name`) and the destinations of ramps and motorways (`destination`,
 `destination:ref`, `destination:symbol`, `destination:lanes`, `destination:ref:lanes`, `junction:ref`). The app still
 reads format-6 maps (without signposts) until the format-7 ones are downloaded.
+The extract comes from Geofabrik. Geofabrik sometimes refuses GitHub's runners for hours: the workflow then keeps
+trying for 45 minutes and falls back to the same region from [geo2day.com](https://geo2day.com/) (daily extracts
+from BBBike's planet-daily, ODbL), unless that data is older than the published map (`scripts/osm-extract.sh`).
+Each download is checked (MD5, `osmium fileinfo -e`); the map's date ("Stand") is the date of its OSM data, read
+from the file (Geofabrik's replication timestamp, else the newest object), and `catalog.json` and the release notes
+name the source.
 
 **For development:** extracts come from Geofabrik. Use a small region for development and the full country for real use:
 

@@ -1,8 +1,9 @@
 # Builds the downloadable region maps and publishes them on the release "maps-snr<N>" (N = the .snr format version
 # in router/src/format.rs, so an app only ever loads maps it can read). Per region: <id>-<date>.snr (routing),
-# .idx (search, tachyon) and .pmtiles (map, Protomaps basemap built with Planetiler), all from the same Geofabrik
-# extract. catalog.json lists them with size and SHA-256; it is replaced last, then the files it no longer names
-# are deleted, so the app never sees a catalog pointing at missing files.
+# .idx (search, tachyon) and .pmtiles (map, Protomaps basemap built with Planetiler), all from the same OSM extract:
+# Geofabrik's, or geo2day.com's when Geofabrik refuses the runner (scripts/osm-extract.sh). catalog.json lists them
+# with size and SHA-256, the data's timestamp and source; it is replaced last, then the files it no longer names are
+# deleted, so the app never sees a catalog pointing at missing files.
 # The Pages workflow (site.yml) runs afterwards and publishes the catalog for the app and the download page.
 # Map data: © OpenStreetMap contributors, ODbL.
 name: Maps
@@ -12,7 +13,8 @@ on:
   schedule:
     # daily: Geofabrik publishes each extract once a day (Oberbayern 2026-12-15 at 03:12 UTC, data up to 21:21 the day
     # before); the check job builds only regions whose extract is newer than the published catalog. Three tries a day:
-    # GitHub may start scheduled runs hours late, and Geofabrik sometimes refuses GitHub's runners for a while.
+    # GitHub may start scheduled runs hours late, and Geofabrik sometimes refuses GitHub's runners for hours (then the
+    # region job waits up to 45 min for it and falls back to geo2day.com; a failed region is picked up by the next run).
     - cron: "23 5,11,17 * * *"
 
 permissions:
@@ -28,9 +30,10 @@ env:
   TACHYON_REV: aa3ba1eb412c8d7c218103801b9a7579187578d4
 
 jobs:
-  # The regions to build: on schedule only those whose Geofabrik extract (Last-Modified, read with a HEAD request)
-  # has another date than the catalog; a manual run builds all of them. A new .snr format has no release
-  # maps-snr<N> and so no catalog yet: then every region is built (the first run after the format bump is pushed).
+  # The regions to build: on schedule only those with newer data on offer than the catalog's (Geofabrik's
+  # updates/state.txt, or when Geofabrik refuses the runner, the Last-Modified of geo2day.com's file); a manual run
+  # builds all of them. A new .snr format has no release maps-snr<N> and so no catalog yet: then every region is
+  # built (the first run after the format bump is pushed), even when no source answers.
   check:
     runs-on: ubuntu-24.04
     outputs:
@@ -43,22 +46,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          # geofabrik: path on download.geofabrik.de without -latest.osm.pbf; mirror: path on geo2day.com without .pbf
           REGIONS: >-
-            [{"id": "oberbayern", "name": "Oberbayern", "geofabrik": "europe/germany/bayern/oberbayern/oberbayern"}]
+            [{"id": "oberbayern", "name": "Oberbayern", "geofabrik": "europe/germany/bayern/oberbayern/oberbayern",
+              "mirror": "europe/germany/bayern/oberbayern"}]
         run: |
           snr=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);/\1/p' router/src/format.rs)
           gh release download "maps-snr$snr" -p catalog.json -O old.json 2>/dev/null || echo '{"regions":[]}' > old.json
           build='[]'
           while read -r row; do
             id=$(jq -r .id <<<"$row")
-            lm=$(curl -sSfIL --retry 10 --retry-delay 60 --retry-all-errors \
-              "https://download.geofabrik.de/$(jq -r .geofabrik <<<"$row")-latest.osm.pbf" \
-              | tr -d '\r' | sed -n 's/^[Ll]ast-[Mm]odified: //p' | tail -1)
-            [ -n "$lm" ] || { echo "$id: no Last-Modified from Geofabrik"; exit 1; }
-            date=$(date -u -d "$lm" +%Y-%m-%d)
-            have=$(jq -r --arg id "$id" '.regions[] | select(.id == $id) | .date' old.json)
-            echo "$id: extract $date, published ${have:-none}"
-            if [ "$FORCE" = true ] || [ "$date" != "$have" ]; then build=$(jq -c --argjson r "$row" '. + [$r]' <<<"$build"); fi
+            # published: the data's timestamp (older catalogs: only the date)
+            have=$(jq -r --arg id "$id" '.regions[] | select(.id == $id) | .timestamp // .date' old.json)
+            offer=$(scripts/osm-extract.sh stamp "$(jq -r .geofabrik <<<"$row")" "$(jq -r .mirror <<<"$row")")
+            src=$(sed -n 's/^source=//p' <<<"$offer"); ts=$(sed -n 's/^timestamp=//p' <<<"$offer")
+            echo "$id: on offer ${ts:-unknown} (${src:-no source answered}), published ${have:-none}"
+            if [ "$FORCE" = true ] || [ -z "$have" ] || [[ -n "$ts" && "$ts" > "$have" ]]; then
+              build=$(jq -c --argjson r "$row" --arg have "$have" '. + [$r + {published: $have}]' <<<"$build")
+            elif [ -z "$ts" ]; then
+              echo "::warning::$id: no source answered, not built (the next run tries again)"
+            fi
           done < <(jq -c '.[]' <<<"$REGIONS")
           echo "build: $build"
           echo "regions=$build" >> "$GITHUB_OUTPUT"
@@ -110,13 +117,21 @@ jobs:
 
       - name: OSM extract
         id: pbf
+        env:
+          PUBLISHED: ${{ matrix.region.published }}
         run: |
           mkdir -p work out
-          # -R: the file gets the server's Last-Modified time, the extract's date shown in the app
-          # Geofabrik sometimes refuses GitHub's runners for a while (connection refused, 502): retry for up to 10 min
-          curl -sSfLR --retry 10 --retry-delay 60 --retry-all-errors \
-            -o work/region.osm.pbf "https://download.geofabrik.de/${{ matrix.region.geofabrik }}-latest.osm.pbf"
-          echo "date=$(date -u -r work/region.osm.pbf +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+          # Geofabrik for up to 45 min (it sometimes refuses GitHub's runners for hours), then geo2day.com
+          scripts/osm-extract.sh fetch "${{ matrix.region.geofabrik }}" "${{ matrix.region.mirror }}" \
+            work/region.osm.pbf > work/extract.txt
+          ts=$(sed -n 's/^timestamp=//p' work/extract.txt)
+          # never replace the published map with older data (the fallback may lag behind)
+          if [ -n "$PUBLISHED" ] && [[ "$ts" < "$PUBLISHED" ]]; then
+            echo "::error::data of $ts is older than the published map ($PUBLISHED): not built"; exit 1
+          fi
+          echo "::notice::${{ matrix.region.id }}: OSM data of $ts from $(sed -n 's/^source=//p' work/extract.txt)"
+          cat work/extract.txt >> "$GITHUB_OUTPUT"
           ls -la work
 
       - name: Routing (.snr)
@@ -139,6 +154,8 @@ jobs:
           ID: ${{ matrix.region.id }}
           NAME: ${{ matrix.region.name }}
           DATE: ${{ steps.pbf.outputs.date }}
+          TIMESTAMP: ${{ steps.pbf.outputs.timestamp }}
+          SOURCE: ${{ steps.pbf.outputs.source }}
         run: |
           snr=$(sed -n 's/^pub const VERSION: u32 = \([0-9]*\);/\1/p' router/src/format.rs)
           tag="maps-snr$snr"
@@ -153,16 +170,16 @@ jobs:
           done
           gh release upload "$tag" "${files[@]}" --clobber
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
-          python3 - "$base" "$ID" "$NAME" "$DATE" "${files[@]}" > "out/$ID.json" <<'EOF'
+          python3 - "$base" "$ID" "$NAME" "$DATE" "$TIMESTAMP" "$SOURCE" "${files[@]}" > "out/$ID.json" <<'EOF'
           import hashlib, json, os, sys
-          base, rid, name, date, *paths = sys.argv[1:]
+          base, rid, name, date, timestamp, source, *paths = sys.argv[1:]
           def sha(p):
               h = hashlib.sha256()
               with open(p, "rb") as f:
                   for b in iter(lambda: f.read(1 << 20), b""):
                       h.update(b)
               return h.hexdigest()
-          print(json.dumps({"id": rid, "name": name, "date": date, "files": [
+          print(json.dumps({"id": rid, "name": name, "date": date, "timestamp": timestamp, "source": source, "files": [
               {"kind": p.rsplit(".", 1)[1], "name": os.path.basename(p), "url": f"{base}/{os.path.basename(p)}",
                "size": os.path.getsize(p), "sha256": sha(p)}
               for p in paths]}))
@@ -207,6 +224,12 @@ jobs:
           EOF
           cat catalog.json
           gh release upload "$tag" catalog.json --clobber
+          # release notes: where each region's data comes from
+          { echo "Region maps for SideNav apps that read .snr format $snr. Downloaded by the app; see catalog.json. Map data © OpenStreetMap contributors, available under the Open Database License (ODbL)."
+            echo
+            jq -r '.regions[] | "- \(.name): OSM data of \(.timestamp // .date) from \(.source // "Geofabrik")"' catalog.json
+          } > notes.md
+          gh release edit "$tag" --notes-file notes.md
           # files the new catalog no longer names
           python3 -c 'import json;print("\n".join(f["name"] for r in json.load(open("catalog.json"))["regions"] for f in r["files"]))' > keep.txt
           gh release view "$tag" --json assets --jq '.assets[].name' | grep -v -x -F -f keep.txt | grep -v -x catalog.json \

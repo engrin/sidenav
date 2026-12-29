@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The date shown with a map under "Karten" ("Stand") is now the date of its OSM data; for maps from Geofabrik that
+  is usually one day earlier than before (Geofabrik publishes after midnight).
+
+### Fixed
+
+- New maps are no longer held up for a day when Geofabrik refuses the build server: the build waits longer and
+  then takes the same region from geo2day.com.
+
 ## [0.16] - 2026-12-29
 
 ### Added
