@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17] - 2026-12-29
+
 ### Added
 
 - Driving: small pictograms next to signposted destinations on the card and in "Schritte der Route" where the sign
@@ -298,7 +300,8 @@ voice are still missing.
 - Works fully offline: the app has no internet permission; search, routing and the map run on the phone.
 - Signed release builds, so each new version installs over the previous one.
 
-[Unreleased]: https://github.com/engrin/sidenav/compare/v0.16...HEAD
+[Unreleased]: https://github.com/engrin/sidenav/compare/v0.17...HEAD
+[0.17]: https://github.com/engrin/sidenav/compare/v0.16...v0.17
 [0.16]: https://github.com/engrin/sidenav/compare/v0.15...v0.16
 [0.15]: https://github.com/engrin/sidenav/compare/v0.14...v0.15
 [0.14]: https://github.com/engrin/sidenav/compare/v0.13...v0.14
