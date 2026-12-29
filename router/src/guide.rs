@@ -312,15 +312,22 @@ pub(crate) fn repeats(dest: &str, other: &str, both: bool) -> bool {
 }
 
 /// The destinations to put into words and on the screen, with their index in [`Step::destinations`]: without those
-/// that only repeat the junction's name or the road's own name ("Richtung Ungererstraße (St 2350)" needs no ",
-/// Ungererstraße"). At an interchange only a destination containing its whole name counts as a repeat: "München" at
-/// the Dreieck München-Süd-West is where the motorway goes.
+/// that only repeat the road's own name ("Richtung Ungererstraße (St 2350)" needs no ", Ungererstraße") or the name
+/// of the exit taken ("Ausfahrt 26 Landsberg-Ost", not "… Richtung Landsberg am Lech-Ost"). An interchange's name
+/// is repeated only by a destination naming the interchange itself ("Kreuz München-West"): "Starnberg" at the
+/// Dreieck Starnberg is where the motorway goes. A junction the words leave out (a fork off a trunk road) is not
+/// compared.
 pub(crate) fn shown_destinations(st: &Step) -> impl Iterator<Item = (usize, &String)> {
     let junction = st.junction.as_deref().unwrap_or("");
     let at_interchange = interchange(junction);
+    let exit = st.kind == Kind::OffRamp && !at_interchange;
     let road = st.road.strip_prefix(TOWARD).unwrap_or(&st.road);
     let name = road.rsplit_once(" (").map_or(road, |x| x.0);
-    st.destinations.iter().enumerate().filter(move |(_, d)| !repeats(d, junction, !at_interchange) && !repeats(d, name, true))
+    st.destinations.iter().enumerate().filter(move |(_, d)| {
+        let names_interchange = d.split([' ', '-']).next().is_some_and(|w| PLACE_KINDS.contains(&w.to_lowercase().as_str()));
+        let of_junction = (exit && repeats(d, junction, true)) || (at_interchange && names_interchange && repeats(d, junction, false));
+        !of_junction && !repeats(d, name, true)
+    })
 }
 
 /// A destination as the app shows it: its name and the symbol of the sign (`destination:symbol`, "airport"; the
@@ -560,7 +567,12 @@ fn text(st: &Step, side: Option<Side>, lang: Lang) -> String {
                         .collect::<Vec<_>>()
                         .join(" ");
                     let signed = [refs.as_str(), dests.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(", ");
-                    let to = if signed.is_empty() { toward.unwrap_or(road).to_string() } else { signed };
+                    // destinations that only repeat the exit's name: none ("Ausfahrt 26 Landsberg-Ost nehmen")
+                    let to = match signed.is_empty() {
+                        false => signed,
+                        true if st.destinations.is_empty() => toward.unwrap_or(road).to_string(),
+                        true => String::new(),
+                    };
                     return if to.is_empty() { format!("{head} nehmen") } else { format!("{head} Richtung {to} nehmen") };
                 }
                 Kind::Roundabout => return format!("Im Kreisverkehr die {}. Ausfahrt{on_de} nehmen", st.exit.unwrap_or(1)),
@@ -1038,6 +1050,8 @@ mod tests {
         // signposts
         let mut s = step(Kind::OffRamp, "→ St 2054", 0.0, 0.0, 30.0);
         (s.exit_ref, s.junction, s.destinations) = (Some("26".into()), Some("Landsberg-Ost".into()), vec!["Landsberg am Lech-Ost".into()]);
+        assert_eq!(text(&s, None, Lang::De), "Ausfahrt 26 Landsberg-Ost nehmen");
+        s.destinations.clear();
         assert_eq!(text(&s, None, Lang::De), "Ausfahrt 26 Landsberg-Ost Richtung St 2054 nehmen");
         (s.destination_refs, s.destinations) = (vec!["B 2".into()], vec!["Gilching".into()]);
         assert_eq!(text(&s, None, Lang::De), "Ausfahrt 26 Landsberg-Ost Richtung B 2, Gilching nehmen");
@@ -1086,8 +1100,15 @@ mod tests {
         (s.junction, s.destinations) = (Some("Landsberg-Ost".into()), sv(&["Landsberg am Lech-Ost", "Landsberg am Lech", "Kaufering"]));
         assert_eq!(shown(&s), "Kaufering");
         let mut s = step(Kind::Fork, "A 96", 0.0, 0.0, 30.0);
-        (s.junction, s.destinations) = (Some("Dreieck München-Süd-West".into()), sv(&["München", "München-Süd-West", "Lindau"]));
-        assert_eq!(shown(&s), "München; Lindau");
+        (s.junction, s.destinations) = (Some("Dreieck München-Süd-West".into()), sv(&["München", "München-Süd-West", "Dreieck München-Süd-West", "Lindau"]));
+        assert_eq!(shown(&s), "München; München-Süd-West; Lindau");
+        let mut s = step(Kind::OffRamp, "→ A 952", 0.0, 0.0, 30.0);
+        (s.junction, s.destinations) = (Some("Dreieck Starnberg".into()), sv(&["Starnberg"]));
+        assert_eq!(shown(&s), "Starnberg");
+        // a junction not put into words: a fork onto a trunk road's exit ramp
+        let mut s = step(Kind::Fork, "→ Wasserburger Landstraße", 0.0, 0.0, 30.0);
+        (s.junction, s.destinations) = (Some("Zorneding-Ost".into()), sv(&["Zorneding"]));
+        assert_eq!(shown(&s), "Zorneding");
         // the road's own name
         let mut s = step(Kind::Fork, "Flughafen Südring", 0.0, 0.0, 30.0);
         s.destinations = sv(&["Flughafen", "Terminal 2"]);

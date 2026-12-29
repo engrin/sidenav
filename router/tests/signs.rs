@@ -65,7 +65,7 @@ fn a96_to_landsberg() {
     assert_eq!((s.exit_ref.as_deref(), s.junction.as_deref()), (Some("26"), Some("Landsberg-Ost")));
     assert_eq!(s.destinations, ["Landsberg am Lech-Ost"]);
     assert!(s.signs.is_empty(), "{:?}", s.signs);
-    assert_eq!(s.text, "Ausfahrt 26 Landsberg-Ost Richtung St 2054 nehmen");
+    assert_eq!(s.text, "Ausfahrt 26 Landsberg-Ost nehmen");
     assert_eq!((s.say.as_str(), s.say_short.as_str()), ("Ausfahrt sechsundzwanzig, Landsberg-Ost", "Ausfahrt sechsundzwanzig"));
 }
 
@@ -116,4 +116,5 @@ fn a9_and_a92_to_the_airport() {
     assert_eq!(s.junction.as_deref(), Some("Freising-Mitte"));
     assert!(s.signs.is_empty(), "{:?}", s.signs);
     assert_eq!(s.say, "Ausfahrt sieben, Freising-Mitte");
+    assert_eq!(s.text, "Ausfahrt 7 Freising-Mitte nehmen");
 }
