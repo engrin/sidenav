@@ -7,13 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Driving: small pictograms next to signposted destinations on the card and in "Schritte der Route" where the sign
+  has one: airport, industrial area, motorway, Kraftfahrstraße, town centre, parking, hospital and stadium.
+
 ### Changed
 
+- Driving: the card shows at most two destinations, like the voice, and never grows beyond three lines under the
+  distance; long names are cut with "…".
+- Driving: shorter announcements at forks and motorway junctions, read like the sign: "Am Dreieck München-Süd-West
+  links halten, A 96 Richtung Lindau und Memmingen" instead of "… und auf der A 96 Richtung Lindau und Memmingen
+  bleiben".
 - The date shown with a map under "Karten" ("Stand") is now the date of its OSM data; for maps from Geofabrik that
   is usually one day earlier than before (Geofabrik publishes after midnight).
 
 ### Fixed
 
+- Driving: destinations that only repeat the exit's or the road's name are left out of the card, the text and the
+  voice ("Ausfahrt Rasthof Holledau" without "Richtung Holledau", "Ausfahrt 26 Landsberg-Ost" without "Landsberg am
+  Lech-Ost").
 - New maps are no longer held up for a day when Geofabrik refuses the build server: the build waits longer and
   then takes the same region from geo2day.com.
 
