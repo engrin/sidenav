@@ -315,8 +315,8 @@ pub(crate) fn repeats(dest: &str, other: &str, both: bool) -> bool {
 /// that only repeat the road's own name ("Richtung Ungererstraße (St 2350)" needs no ", Ungererstraße") or the name
 /// of the exit taken ("Ausfahrt 26 Landsberg-Ost", not "… Richtung Landsberg am Lech-Ost"). An interchange's name
 /// is repeated only by a destination naming the interchange itself ("Kreuz München-West"): "Starnberg" at the
-/// Dreieck Starnberg is where the motorway goes. A junction the words leave out (a fork off a trunk road) is not
-/// compared.
+/// Dreieck Starnberg is where the motorway goes. At a junction the words leave out (a fork onto an exit ramp of a
+/// trunk road) only a destination containing its whole name is left out: the card shows that name ("Dachau-Süd").
 pub(crate) fn shown_destinations(st: &Step) -> impl Iterator<Item = (usize, &String)> {
     let junction = st.junction.as_deref().unwrap_or("");
     let at_interchange = interchange(junction);
@@ -325,7 +325,11 @@ pub(crate) fn shown_destinations(st: &Step) -> impl Iterator<Item = (usize, &Str
     let name = road.rsplit_once(" (").map_or(road, |x| x.0);
     st.destinations.iter().enumerate().filter(move |(_, d)| {
         let names_interchange = d.split([' ', '-']).next().is_some_and(|w| PLACE_KINDS.contains(&w.to_lowercase().as_str()));
-        let of_junction = (exit && repeats(d, junction, true)) || (at_interchange && names_interchange && repeats(d, junction, false));
+        let of_junction = match () {
+            _ if exit => repeats(d, junction, true),
+            _ if at_interchange => names_interchange && repeats(d, junction, false),
+            _ => repeats(d, junction, false),
+        };
         !of_junction && !repeats(d, name, true)
     })
 }
@@ -1105,9 +1109,9 @@ mod tests {
         let mut s = step(Kind::OffRamp, "→ A 952", 0.0, 0.0, 30.0);
         (s.junction, s.destinations) = (Some("Dreieck Starnberg".into()), sv(&["Starnberg"]));
         assert_eq!(shown(&s), "Starnberg");
-        // a junction not put into words: a fork onto a trunk road's exit ramp
+        // a junction not put into words: a fork onto a trunk road's exit ramp, its name in full only
         let mut s = step(Kind::Fork, "→ Wasserburger Landstraße", 0.0, 0.0, 30.0);
-        (s.junction, s.destinations) = (Some("Zorneding-Ost".into()), sv(&["Zorneding"]));
+        (s.junction, s.destinations) = (Some("Zorneding-Ost".into()), sv(&["Zorneding", "Zorneding-Ost"]));
         assert_eq!(shown(&s), "Zorneding");
         // the road's own name
         let mut s = step(Kind::Fork, "Flughafen Südring", 0.0, 0.0, 30.0);
